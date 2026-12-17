@@ -8993,6 +8993,7 @@
     let gistLastTimerMarkMs = 0;
     let gistUiState = "idle"; // idle | ok | busy | pending | offline | conflict | err
     let gistUiMsg = "";
+    let gistSyncError = "";
     let gistPendingConflict = null; // { localPayload, remotePayload, remoteGist }
     let gistEditMode = false;
 
@@ -9144,13 +9145,9 @@
       let badgeCls = "tag mono";
 
       if (connected) {
-        if (gistPendingConflict) {
-          st = "conflict";
-          pillTxt = "CONFLITO";
-          badgeTxt = "CONFLITO · ESCOLHA";
-          pillCls += " sync-err";
-          badgeCls += " tag-red";
-        } else if (gistSyncInFlight) {
+        // A atividade em curso e erros de rede têm prioridade visual sobre o conflito,
+        // para que a pessoa veja que o toque foi recebido e consiga ler a causa da falha.
+        if (gistSyncInFlight) {
           st = "busy";
           pillTxt = "SINCRONIZANDO...";
           badgeTxt = "SINCRONIZANDO...";
@@ -9165,7 +9162,13 @@
         } else if (gistUiState === "err") {
           st = "err";
           pillTxt = "ERRO NUVEM";
-          badgeTxt = "ERRO NA NUVEM";
+          badgeTxt = gistPendingConflict ? "CONFLITO · ERRO" : "ERRO NA NUVEM";
+          pillCls += " sync-err";
+          badgeCls += " tag-red";
+        } else if (gistPendingConflict) {
+          st = "conflict";
+          pillTxt = "CONFLITO";
+          badgeTxt = "CONFLITO · ESCOLHA";
           pillCls += " sync-err";
           badgeCls += " tag-red";
         } else if (cfg.remotePendingNotify) {
@@ -9275,6 +9278,21 @@
           }
         } else {
           confBox.hidden = true;
+        }
+        const conflictStatus = $("gistConflictStatus");
+        if (conflictStatus) {
+          if (gistPendingConflict && (gistSyncInFlight || gistUiState === "err" || gistUiState === "offline")) {
+            const isError = gistUiState === "err" || gistUiState === "offline";
+            conflictStatus.hidden = false;
+            conflictStatus.className = `inline-alert show ${isError ? (gistUiState === "offline" ? "warn" : "err") : "warn"}`;
+            conflictStatus.textContent = gistSyncInFlight
+              ? (gistUiMsg || "Sincronização em andamento. Aguarde alguns instantes…")
+              : (gistSyncError || gistUiMsg || "Não foi possível concluir a sincronização. Verifique a conexão e tente novamente.");
+          } else {
+            conflictStatus.hidden = true;
+            conflictStatus.className = "inline-alert";
+            conflictStatus.textContent = "";
+          }
         }
       }
       return st;
@@ -9528,22 +9546,33 @@
     async function sincronizarGist(opts = {}) {
       const { reason = "manual", silent = false, forcePush = false, forcePull = false } = opts;
       if (gistSyncInFlight) {
-        if (reason === "auto" || forcePush) gistSyncQueued = true;
+        // Não descarte uma escolha explícita feita enquanto a checagem automática/manual
+        // ainda está terminando: execute-a em seguida, na mesma ordem do usuário.
+        if (forcePush || forcePull) {
+          const activeSync = gistSyncInFlight;
+          return Promise.resolve(activeSync).catch(() => false).then(() =>
+            sincronizarGist({ ...opts, reason: reason || "resolve" })
+          );
+        }
+        if (reason === "auto") gistSyncQueued = true;
         return gistSyncInFlight;
       }
       const cfg = lerCfgGist();
       if (!cfg.token) return false;
       if (navigator.onLine === false) {
         gistUiState = "offline";
-        gistUiMsg = "Sem conexão com a internet. Sincronizará assim que voltar.";
+        gistSyncError = gistUiMsg = "Sem conexão com a internet. A escolha foi mantida; tente novamente quando voltar a conexão.";
         atualizarUISyncGist();
         if (!silent) setAlertaGist("warn", gistUiMsg);
         return false;
       }
 
-      gistSyncInFlight = (async () => {
+      // Adia o corpo para um microtask: gistSyncInFlight já estará definido quando
+      // a UI for atualizada, então os botões travam e o estado SINCRONIZANDO aparece.
+      gistSyncInFlight = Promise.resolve().then(async () => {
         gistUiState = "busy";
-        gistUiMsg = "";
+        gistSyncError = "";
+        gistUiMsg = forcePull ? "Baixando a versão escolhida da nuvem…" : forcePush ? "Enviando a versão escolhida deste aparelho…" : "Verificando a sincronização…";
         if (!silent) setAlertaGist("", "");
         atualizarUISyncGist();
         gistLastCheckMs = Date.now();
@@ -9574,6 +9603,7 @@
               curCfg.localDirty = false;
               curCfg.remotePendingNotify = false;
               salvarCfgGist(curCfg);
+              gistSyncError = "";
               gistPendingConflict = null;
               gistUiState = "ok";
               gistUiMsg = `Gist secreto criado e sincronizado (${formatarBytesCurto(res.sizeBytes)}).`;
@@ -9604,6 +9634,7 @@
               curCfg.localDirty = false;
               curCfg.remotePendingNotify = false;
               salvarCfgGist(curCfg);
+              gistSyncError = "";
               gistPendingConflict = null;
               gistUiState = "ok";
               gistUiMsg = "O Gist anterior não existia mais; um novo Gist secreto foi criado com seus dados locais.";
@@ -9639,6 +9670,7 @@
             curCfg.remotePendingNotify = false;
             salvarCfgGist(curCfg);
             if (changedMidFlight) gistSyncQueued = true;
+            gistSyncError = "";
             gistPendingConflict = null;
             gistUiState = changedMidFlight ? "pending" : "ok";
             gistUiMsg = msg || `Progresso enviado para a nuvem (${formatarBytesCurto(res.sizeBytes)}).`;
@@ -9659,6 +9691,7 @@
             curCfg.localDirty = false;
             curCfg.remotePendingNotify = false;
             salvarCfgGist(curCfg);
+            gistSyncError = "";
             gistPendingConflict = null;
             gistUiState = "ok";
             gistUiMsg = `Progresso atualizado a partir de ${curCfg.lastSyncedDevice}.`;
@@ -9722,7 +9755,8 @@
           // Ambos têm alterações divergentes -> conflito seguro (sem sobrescrever)
           gistPendingConflict = { localPayload, remotePayload, remoteGist: remote.gist };
           gistUiState = "conflict";
-          gistUiMsg = "Conflito detectado: abra Banco & Importador para escolher entre os dados locais e os da nuvem.";
+          gistSyncError = "";
+          gistUiMsg = "Conflito detectado: escolha qual versão manter.";
           setAlertaGist("warn", "Conflito detectado: escolha abaixo qual versão manter.");
           if (reason !== "auto") {
             showToast({ type: "warn", kicker: "CONFLITO DE SYNC", title: "Escolha qual versão manter", desc: "Há alterações diferentes neste aparelho e no GitHub Gist." });
@@ -9734,6 +9768,7 @@
           console.warn("[QGK] Erro na sincronização Gist:", err);
           gistUiState = err && err.isNetwork ? "offline" : "err";
           gistUiMsg = (err && err.message) ? err.message : "Falha desconhecida ao sincronizar.";
+          gistSyncError = gistUiMsg;
           if (!silent || reason === "connect") {
             setAlertaGist(err && err.isNetwork ? "warn" : "err", gistUiMsg);
             showToast({ type: err && err.isNetwork ? "warn" : "err", kicker: "NUVEM", title: "Não foi possível sincronizar", desc: gistUiMsg });
@@ -9747,7 +9782,7 @@
             agendarSyncGist(4000);
           }
         }
-      })();
+      });
       return gistSyncInFlight;
     }
 
