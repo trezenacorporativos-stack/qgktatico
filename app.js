@@ -8983,6 +8983,7 @@
     const GIST_FILENAME = "qgk-tatico-sync.json";
     const GIST_DESC = "[QGK-TATICO-SYNC] Backup automático QGK Tático (não editar manualmente)";
     const GIST_API_BASE = "https://api.github.com/gists";
+    const GIST_REQUEST_TIMEOUT_MS = 12000;
 
     let gistSyncReady = false;
     let gistSyncApplying = false;
@@ -9150,13 +9151,13 @@
         if (gistSyncInFlight) {
           st = "busy";
           pillTxt = "SINCRONIZANDO...";
-          badgeTxt = "SINCRONIZANDO...";
+          badgeTxt = gistUiMsg || "SINCRONIZANDO...";
           pillCls += " sync-busy";
           badgeCls += " tag-blue";
-        } else if (offline) {
+        } else if (offline || gistUiState === "offline") {
           st = "offline";
-          pillTxt = cfg.localDirty ? "NUVEM · FILA" : "NUVEM OFF";
-          badgeTxt = cfg.localDirty ? "OFFLINE · PENDENTE" : "OFFLINE";
+          pillTxt = cfg.localDirty ? "NUVEM · FILA" : (offline ? "NUVEM OFF" : "SEM RESPOSTA");
+          badgeTxt = gistSyncError ? "SEM RESPOSTA DO GITHUB" : (cfg.localDirty ? "OFFLINE · PENDENTE" : "OFFLINE");
           pillCls += " sync-warn";
           badgeCls += " tag-gold";
         } else if (gistUiState === "err") {
@@ -9348,16 +9349,43 @@
       return `Erro HTTP ${status} ao comunicar com o GitHub.`;
     }
 
-    async function ghFetchJson(url, opts) {
-      let resp;
+    async function ghRequestText(url, opts = {}) {
+      let controller = null;
+      let timeoutId = null;
+      let timedOut = false;
       try {
-        resp = await fetch(url, { cache: "no-store", ...opts });
-      } catch (_) {
+        const requestOpts = { cache: "no-store", ...opts };
+        if (typeof AbortController !== "undefined") {
+          controller = new AbortController();
+          requestOpts.signal = controller.signal;
+        }
+        const request = (async () => {
+          const resp = await fetch(url, requestOpts);
+          const txt = await resp.text();
+          return { resp, txt };
+        })();
+        const deadline = new Promise((_, reject) => {
+          timeoutId = setTimeout(() => {
+            timedOut = true;
+            if (controller) { try { controller.abort(); } catch (_) {} }
+            const e = new Error(`O GitHub demorou mais de ${Math.ceil(GIST_REQUEST_TIMEOUT_MS / 1000)} segundos para responder. Tente novamente com uma conexão estável.`);
+            e.isTimeout = true;
+            reject(e);
+          }, GIST_REQUEST_TIMEOUT_MS);
+        });
+        return await Promise.race([request, deadline]);
+      } catch (err) {
+        if (timedOut || (err && err.isTimeout)) throw err;
         const e = new Error("Sem conexão com o GitHub (ou bloqueado por prévia/extensão). Seus dados seguem salvos localmente.");
         e.isNetwork = true;
         throw e;
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
       }
-      const txt = await resp.text().catch(() => "");
+    }
+
+    async function ghFetchJson(url, opts) {
+      const { resp, txt } = await ghRequestText(url, opts);
       if (!resp.ok) {
         const e = new Error(traduzirErroGithub(resp.status, txt));
         e.status = resp.status;
@@ -9389,6 +9417,9 @@
             }
           }
         }
+        // Gists are listed newest-first. A matching secret Gist on this page
+        // is the usual target, so skip unnecessary pagination on first connect.
+        if (melhor && melhor.public === false) return melhor.id;
         if (list.length < 100) break;
       }
       return melhor ? melhor.id : null;
@@ -9404,9 +9435,9 @@
       if (!file) return { gist, payload: null, sizeBytes: 0 };
       let content = file.content || "";
       if (file.truncated && file.raw_url) {
-        const r = await fetch(file.raw_url, { cache: "no-store" });
-        if (!r.ok) throw new Error(`Falha ao baixar conteúdo completo do Gist (HTTP ${r.status}).`);
-        content = await r.text();
+        const result = await ghRequestText(file.raw_url, { method: "GET" });
+        if (!result.resp.ok) throw new Error(`Falha ao baixar conteúdo completo do Gist (HTTP ${result.resp.status}).`);
+        content = result.txt;
       }
       if (!content.trim()) return { gist, payload: null, sizeBytes: 0 };
       const payload = JSON.parse(content);
@@ -9572,19 +9603,24 @@
       gistSyncInFlight = Promise.resolve().then(async () => {
         gistUiState = "busy";
         gistSyncError = "";
-        gistUiMsg = forcePull ? "Baixando a versão escolhida da nuvem…" : forcePush ? "Enviando a versão escolhida deste aparelho…" : "Verificando a sincronização…";
+        gistUiMsg = forcePull ? "Baixando a versão escolhida da nuvem…" : forcePush ? "Enviando a versão escolhida deste aparelho…" : "Preparando dados locais…";
         if (!silent) setAlertaGist("", "");
         atualizarUISyncGist();
         gistLastCheckMs = Date.now();
 
         try {
-          if (archiveLoadPromise) await Promise.resolve(archiveLoadPromise).catch(() => {});
+          // A sincronização não depende do carregamento do catálogo inteiro: o backup
+          // assíncrono já preserva deltas _seedRef diretamente do IndexedDB.
           let curCfg = lerCfgGist();
+          gistUiMsg = "Preparando dados locais…";
+          atualizarUISyncGist();
           const localPayload = await montarPayloadBackupAsync();
           const localSum = resumirPayloadSync(localPayload);
 
           // 1. Descobre Gist existente se ainda não há gistId salvo
           if (!curCfg.gistId) {
+            gistUiMsg = "Procurando Gist…";
+            atualizarUISyncGist();
             const foundId = await localizarGistExistente(curCfg.token);
             if (foundId) {
               curCfg.gistId = foundId;
@@ -9593,6 +9629,8 @@
               if (forcePull) {
                 throw new Error("Nenhum backup QGK Tático encontrado na sua conta do GitHub ainda.");
               }
+              gistUiMsg = "Criando backup na nuvem…";
+              atualizarUISyncGist();
               const res = await enviarPayloadParaGist(curCfg, localPayload, true);
               curCfg.gistId = res.gist.id;
               curCfg.lastSyncedId = res.syncId;
@@ -9618,12 +9656,16 @@
           // 2. Lê estado remoto do Gist
           let remote;
           try {
+            gistUiMsg = "Lendo backup da nuvem…";
+            atualizarUISyncGist();
             remote = await baixarGistPayload(curCfg.token, curCfg.gistId);
           } catch (err) {
             if (err && err.status === 404 && !forcePull) {
               curCfg.gistId = "";
               curCfg.lastSyncedId = null;
               salvarCfgGist(curCfg);
+              gistUiMsg = "Criando backup na nuvem…";
+              atualizarUISyncGist();
               const res = await enviarPayloadParaGist(curCfg, localPayload, true);
               curCfg.gistId = res.gist.id;
               curCfg.lastSyncedId = res.syncId;
@@ -9657,6 +9699,8 @@
 
           const doPush = async (msg) => {
             const snapAt = curCfg.localUpdatedAt;
+            gistUiMsg = "Enviando dados para a nuvem…";
+            atualizarUISyncGist();
             const res = await enviarPayloadParaGist(curCfg, localPayload, false);
             const latest = lerCfgGist();
             const changedMidFlight = Boolean(latest.localUpdatedAt && latest.localUpdatedAt !== snapAt);
@@ -9682,6 +9726,8 @@
 
           const doPull = async () => {
             if (!remoteValid) throw new Error("O Gist encontrado não contém um backup válido do QGK Tático.");
+            gistUiMsg = "Aplicando dados da nuvem…";
+            atualizarUISyncGist();
             await aplicarPayloadBackup(remotePayload);
             curCfg.lastSyncedId = remoteSyncId;
             curCfg.lastSyncSeq = Math.max(curCfg.lastSyncSeq || 0, remoteSeq);
@@ -9769,9 +9815,11 @@
           gistUiState = err && err.isNetwork ? "offline" : "err";
           gistUiMsg = (err && err.message) ? err.message : "Falha desconhecida ao sincronizar.";
           gistSyncError = gistUiMsg;
-          if (!silent || reason === "connect") {
+          if (!silent || reason === "connect" || reason === "boot" || (err && err.isTimeout)) {
             setAlertaGist(err && err.isNetwork ? "warn" : "err", gistUiMsg);
-            showToast({ type: err && err.isNetwork ? "warn" : "err", kicker: "NUVEM", title: "Não foi possível sincronizar", desc: gistUiMsg });
+            if (!silent || reason === "connect" || (err && err.isTimeout)) {
+              showToast({ type: err && err.isNetwork ? "warn" : "err", kicker: "NUVEM", title: "Não foi possível sincronizar", desc: gistUiMsg });
+            }
           }
           return false;
         } finally {
@@ -9972,8 +10020,13 @@
       atualizarUISyncGist();
       const cfg = lerCfgGist();
       if (!cfg.token || cfg.auto === false || navigator.onLine === false) return;
-      Promise.resolve(archiveLoadPromise).catch(() => {}).then(() => {
-        sincronizarGist({ reason: "boot", silent: true });
+      // Não espere o acervo completo de questões: isso atrasava a nuvem sem
+      // necessidade; o backup local já é preparado pelo IndexedDB.
+      Promise.resolve().then(() => {
+        const latest = lerCfgGist();
+        if (latest.token && latest.auto !== false && navigator.onLine !== false) {
+          return sincronizarGist({ reason: "boot", silent: true });
+        }
       });
     }
 

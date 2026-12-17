@@ -1,4 +1,4 @@
-const CACHE_NAME = "qgk-tatico-v4.6.1-cronograma-sync-fix";
+const CACHE_NAME = "qgk-tatico-v4.6.2-sync-fast-timeout";
 const SHELL_URLS = [
   "./index.html",
   "./styles.css?v=4.6.0",
