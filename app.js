@@ -96,6 +96,7 @@
     let archiveFailed = false;
     let archiveLoadPromise = null;
     let coreCatalog = [];
+    const QGK_APP_VER = "4.7.0";
     const QGK_BUILD_VER = "4.6.0";
     let dbUpgradedFromV1 = false;
     const memDB = {
@@ -6032,7 +6033,7 @@
         badge.className = "tag mono";
         if (desc) desc.textContent = "Você abriu o arquivo HTML único. Ele já funciona 100% offline! Para instalar como ícone de app (PWA), abra o pacote qgk-tatico-pwa via HTTPS ou servidor local.";
       }
-      if (meta && swStateText) meta.textContent = `v${QGK_BUILD_VER} · ${swStateText}`;
+      if (meta && swStateText) meta.textContent = `v${QGK_APP_VER} · ${swStateText}`;
     }
 
     async function dispararInstalacaoPwa() {
@@ -8977,13 +8978,24 @@
     }
 
     /* =========================================================================
-       v4.6.0 — SINCRONIZAÇÃO EM NUVEM (GITHUB GIST SECRETO · OFFLINE-FIRST)
+       v4.7.0 — SINCRONIZAÇÃO FIREBASE FIRESTORE (GOOGLE AUTH · OFFLINE-FIRST)
+       O progresso continua no IndexedDB; o Firestore guarda somente snapshots
+       autenticados por usuário. O Gist existente não é apagado nem alterado.
        ========================================================================= */
-    const GIST_CFG_KEY = "qgk_tatico_gist_sync_v1";
-    const GIST_FILENAME = "qgk-tatico-sync.json";
-    const GIST_DESC = "[QGK-TATICO-SYNC] Backup automático QGK Tático (não editar manualmente)";
-    const GIST_API_BASE = "https://api.github.com/gists";
-    const GIST_REQUEST_TIMEOUT_MS = 12000;
+    const FIREBASE_SYNC_CFG_KEY = "qgk_tatico_firebase_sync_v1";
+    const FIREBASE_SYNC_COLLECTION = "qgkSync";
+    const FIREBASE_SYNC_DOCUMENT = "current";
+    const FIREBASE_SDK_VERSION = "13.2.0";
+    const FIREBASE_MAX_DOC_BYTES = 800000; // margem de segurança abaixo do limite de 1 MiB do Firestore
+
+    let firebaseModulesPromise = null;
+    let firebaseModules = null;
+    let firebaseAppInstance = null;
+    let firebaseAuthInstance = null;
+    let firebaseDbInstance = null;
+    let firebaseUser = null;
+    let firebaseAuthUnsubscribe = null;
+    let firebaseAuthInitialized = false;
 
     let gistSyncReady = false;
     let gistSyncApplying = false;
@@ -8995,7 +9007,7 @@
     let gistUiState = "idle"; // idle | ok | busy | pending | offline | conflict | err
     let gistUiMsg = "";
     let gistSyncError = "";
-    let gistPendingConflict = null; // { localPayload, remotePayload, remoteGist }
+    let gistPendingConflict = null; // { localPayload, remotePayload, remoteMeta, remoteExists }
     let gistEditMode = false;
 
     function detectarNomeAparelho() {
@@ -9015,50 +9027,27 @@
         else if (/Firefox\//i.test(ua)) br = "Firefox";
         else if (/Safari\//i.test(ua)) br = "Safari";
         return `${os} · ${br}`;
-      } catch (_) {
-        return "Meu Aparelho";
-      }
+      } catch (_) { return "Meu Aparelho"; }
     }
 
     function lerCfgGist() {
       const def = {
-        token: "",
-        gistId: "",
-        deviceName: detectarNomeAparelho(),
-        auto: true,
-        localDirty: false,
-        localUpdatedAt: null,
-        lastSyncedAt: null,
-        lastSyncedId: null,
-        lastSyncedDevice: "",
-        lastSyncSeq: 0,
-        lastSizeBytes: 0,
+        deviceName: detectarNomeAparelho(), auto: true, localDirty: false,
+        localUpdatedAt: null, lastSyncedAt: null, lastSyncedId: null,
+        lastSyncedDevice: "", lastSyncSeq: 0, lastSizeBytes: 0,
         remotePendingNotify: false
       };
       try {
-        const raw = safeStorage.get(GIST_CFG_KEY);
+        const raw = safeStorage.get(FIREBASE_SYNC_CFG_KEY);
         if (!raw) return def;
         const parsed = JSON.parse(raw);
         if (!parsed || typeof parsed !== "object") return def;
         return { ...def, ...parsed, deviceName: (parsed.deviceName || def.deviceName).slice(0, 40) };
-      } catch (_) {
-        return def;
-      }
+      } catch (_) { return def; }
     }
 
     function salvarCfgGist(cfg) {
-      try {
-        safeStorage.set(GIST_CFG_KEY, JSON.stringify(cfg));
-      } catch (_) {}
-    }
-
-    function limparGistId(val) {
-      const s = String(val || "").trim();
-      if (!s) return "";
-      const cleaned = s.replace(/#.*$/, "").replace(/\?.*$/, "").replace(/\/+$/, "");
-      const parts = cleaned.split("/");
-      const last = parts[parts.length - 1] || "";
-      return /^[a-fA-F0-9]{16,64}$/.test(last) ? last : last.replace(/[^a-zA-Z0-9_-]/g, "");
+      try { safeStorage.set(FIREBASE_SYNC_CFG_KEY, JSON.stringify(cfg)); } catch (_) {}
     }
 
     function gerarSyncId() {
@@ -9074,9 +9063,7 @@
         const d = new Date(iso);
         if (isNaN(d.getTime())) return "—";
         return d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
-      } catch (_) {
-        return String(iso).slice(0, 16).replace("T", " ");
-      }
+      } catch (_) { return String(iso).slice(0, 16).replace("T", " "); }
     }
 
     function formatarBytesCurto(n) {
@@ -9125,90 +9112,69 @@
     function setAlertaGist(tipo, msg) {
       const el = $("gistSyncAlert");
       if (!el) return;
-      if (!msg) {
-        el.className = "inline-alert";
-        el.textContent = "";
-        return;
-      }
+      if (!msg) { el.className = "inline-alert"; el.textContent = ""; return; }
       el.className = `inline-alert show ${tipo}`;
       el.textContent = msg;
     }
 
+    function payloadVazioFirebase() {
+      return {
+        versao: 3, plataforma: "QGK TÁTICO", estado: { xp: 0, segundosEstudo: 0, simuladosProgresso: {} },
+        questoes: [], flashcards: [], videos: [], anotacoes: [], recuperacao: [], sprints: [],
+        redacoes: [], alertas_redacao: [], repertorios: []
+      };
+    }
+
     function atualizarUISyncGist() {
       const cfg = lerCfgGist();
-      const connected = Boolean(cfg.token);
+      const connected = Boolean(firebaseUser);
       const offline = navigator.onLine === false;
-
-      let st = "idle";
-      let pillTxt = "NUVEM";
-      let badgeTxt = "DESCONECTADO";
+      let pillTxt = "FIREBASE";
+      let badgeTxt = "ENTRAR COM GOOGLE";
       let pillCls = "pill pill-cloud";
       let badgeCls = "tag mono";
 
       if (connected) {
-        // A atividade em curso e erros de rede têm prioridade visual sobre o conflito,
-        // para que a pessoa veja que o toque foi recebido e consiga ler a causa da falha.
         if (gistSyncInFlight) {
-          st = "busy";
           pillTxt = "SINCRONIZANDO...";
           badgeTxt = gistUiMsg || "SINCRONIZANDO...";
-          pillCls += " sync-busy";
-          badgeCls += " tag-blue";
+          pillCls += " sync-busy"; badgeCls += " tag-blue";
         } else if (offline || gistUiState === "offline") {
-          st = "offline";
-          pillTxt = cfg.localDirty ? "NUVEM · FILA" : (offline ? "NUVEM OFF" : "SEM RESPOSTA");
-          badgeTxt = gistSyncError ? "SEM RESPOSTA DO GITHUB" : (cfg.localDirty ? "OFFLINE · PENDENTE" : "OFFLINE");
-          pillCls += " sync-warn";
-          badgeCls += " tag-gold";
+          pillTxt = cfg.localDirty ? "FIREBASE · FILA" : "FIREBASE OFF";
+          badgeTxt = cfg.localDirty ? "OFFLINE · PENDENTE" : "OFFLINE";
+          pillCls += " sync-warn"; badgeCls += " tag-gold";
         } else if (gistUiState === "err") {
-          st = "err";
           pillTxt = "ERRO NUVEM";
-          badgeTxt = gistPendingConflict ? "CONFLITO · ERRO" : "ERRO NA NUVEM";
-          pillCls += " sync-err";
-          badgeCls += " tag-red";
+          badgeTxt = gistPendingConflict ? "CONFLITO · ERRO" : "ERRO FIREBASE";
+          pillCls += " sync-err"; badgeCls += " tag-red";
         } else if (gistPendingConflict) {
-          st = "conflict";
-          pillTxt = "CONFLITO";
-          badgeTxt = "CONFLITO · ESCOLHA";
-          pillCls += " sync-err";
-          badgeCls += " tag-red";
+          pillTxt = "CONFLITO"; badgeTxt = "CONFLITO · ESCOLHA";
+          pillCls += " sync-err"; badgeCls += " tag-red";
         } else if (cfg.remotePendingNotify) {
-          st = "pending";
-          pillTxt = "NOVA VERSÃO";
-          badgeTxt = "ATUALIZAÇÃO NA NUVEM";
-          pillCls += " sync-warn";
-          badgeCls += " tag-gold";
+          pillTxt = "NOVA VERSÃO"; badgeTxt = "ATUALIZAÇÃO NA NUVEM";
+          pillCls += " sync-warn"; badgeCls += " tag-gold";
         } else if (cfg.localDirty) {
-          st = "pending";
-          pillTxt = "PENDENTE";
-          badgeTxt = "ALTERAÇÕES PENDENTES";
-          pillCls += " sync-warn";
-          badgeCls += " tag-gold";
+          pillTxt = "PENDENTE"; badgeTxt = "ALTERAÇÕES PENDENTES";
+          pillCls += " sync-warn"; badgeCls += " tag-gold";
         } else if (cfg.lastSyncedAt) {
-          st = "ok";
-          pillTxt = "NUVEM OK";
-          badgeTxt = "SINCRONIZADO";
-          pillCls += " sync-ok";
-          badgeCls += " tag-green";
+          pillTxt = "NUVEM OK"; badgeTxt = "SINCRONIZADO";
+          pillCls += " sync-ok"; badgeCls += " tag-green";
         } else {
-          st = "pending";
-          pillTxt = "CONECTADO";
-          badgeTxt = "CONECTADO";
-          pillCls += " sync-busy";
-          badgeCls += " tag-blue";
+          pillTxt = "GOOGLE CONECTADO"; badgeTxt = "VERIFICANDO FIRESTORE";
+          pillCls += " sync-busy"; badgeCls += " tag-blue";
         }
+      } else if (gistUiState === "err") {
+        pillTxt = "ERRO FIREBASE"; badgeTxt = "VERIFIQUE A CONFIGURAÇÃO";
+        pillCls += " sync-err"; badgeCls += " tag-red";
       }
 
       const pill = $("cloudSyncPill");
       const pillSpan = $("cloudSyncText");
       if (pill) {
         pill.className = pillCls;
-        pill.title = connected
-          ? (gistUiMsg || (cfg.lastSyncedAt ? `GitHub Gist · última sincronização: ${formatarDataHoraBr(cfg.lastSyncedAt)} (${cfg.lastSyncedDevice || cfg.deviceName})` : "GitHub Gist conectado"))
-          : "Sincronização em nuvem (GitHub Gist secreto) · clique para configurar";
+        pill.title = connected ? (gistUiMsg || "Sincronização pelo Firebase Firestore") : "Entre com a mesma conta Google nos seus aparelhos";
       }
       if (pillSpan) pillSpan.textContent = pillTxt;
-
       const badge = $("gistSyncBadge");
       if (badge) { badge.className = badgeCls; badge.textContent = badgeTxt; }
 
@@ -9217,7 +9183,9 @@
       const cancelBtn = $("btnGistCancelEdit");
       if (connBox) connBox.hidden = !connected;
       if (setupBox) setupBox.hidden = connected && !gistEditMode;
-      if (cancelBtn) cancelBtn.hidden = !connected;
+      if (cancelBtn) cancelBtn.hidden = !gistEditMode;
+      const connectBtn = $("btnGistConnect");
+      if (connectBtn) connectBtn.textContent = connected ? "Salvar nome do aparelho" : "Entrar com Google & Sincronizar";
 
       const devInp = $("gistDeviceInput");
       if (devInp && !devInp.value && cfg.deviceName) devInp.value = cfg.deviceName;
@@ -9228,55 +9196,48 @@
 
       if (connected) {
         const lastEl = $("gistLastSyncTxt");
-        if (lastEl) {
-          lastEl.textContent = cfg.lastSyncedAt
-            ? `${formatarDataHoraBr(cfg.lastSyncedAt)}${cfg.lastSyncedDevice ? ` · ${cfg.lastSyncedDevice}` : ""}`
-            : "Ainda não sincronizado";
-        }
+        if (lastEl) lastEl.textContent = cfg.lastSyncedAt
+          ? `${formatarDataHoraBr(cfg.lastSyncedAt)}${cfg.lastSyncedDevice ? ` · ${cfg.lastSyncedDevice}` : ""}`
+          : "Ainda não sincronizado";
         const devEl = $("gistDeviceLabel");
         if (devEl) devEl.textContent = cfg.deviceName || detectarNomeAparelho();
         const idEl = $("gistIdDisplay");
-        if (idEl) idEl.textContent = cfg.gistId ? (cfg.gistId.length > 14 ? `${cfg.gistId.slice(0, 12)}…` : cfg.gistId) : "será criado";
-        const linkEl = $("gistOpenLink");
-        if (linkEl) {
-          linkEl.href = cfg.gistId ? `https://gist.github.com/${encodeURIComponent(cfg.gistId)}` : "https://gist.github.com/";
-          linkEl.hidden = !cfg.gistId;
-        }
-        const copyBtn = $("btnGistCopyId");
-        if (copyBtn) copyBtn.hidden = !cfg.gistId;
+        if (idEl) idEl.textContent = (firebaseUser.email || firebaseUser.displayName || "Conta Google");
         const sizeEl = $("gistSizeTxt");
         if (sizeEl) sizeEl.textContent = formatarBytesCurto(cfg.lastSizeBytes);
       }
 
       const busy = Boolean(gistSyncInFlight);
       ["btnGistSyncNow", "btnGistPushForce", "btnGistPullForce", "btnGistConnect", "btnGistResolveRemote", "btnGistResolveLocal"].forEach(id => {
-        const b = $(id);
-        if (b) b.disabled = busy;
+        const b = $(id); if (b) b.disabled = busy;
       });
 
       const confBox = $("gistConflictBox");
       if (confBox) {
         if (gistPendingConflict) {
           confBox.hidden = false;
-          const sl = resumirPayloadSync(gistPendingConflict.localPayload);
-          const sr = resumirPayloadSync(gistPendingConflict.remotePayload);
-          const rMeta = gistPendingConflict.remotePayload._syncMeta || {};
+          const localPayload = gistPendingConflict.localPayload;
+          const remotePayload = gistPendingConflict.remotePayload || payloadVazioFirebase();
+          const remoteExists = gistPendingConflict.remoteExists !== false;
+          const sl = resumirPayloadSync(localPayload);
+          const sr = resumirPayloadSync(remotePayload);
+          const rMeta = gistPendingConflict.remoteMeta || remotePayload._syncMeta || {};
           const lEl = $("gistConfLocal");
           const rEl = $("gistConfRemote");
           if (lEl) {
-            lEl.innerHTML =
-              `<strong>Este aparelho (${esc(cfg.deviceName)})</strong><br>` +
+            lEl.innerHTML = `<strong>Este aparelho (${esc(cfg.deviceName)})</strong><br>` +
               `XP: <strong>${sl.xp.toLocaleString("pt-BR")}</strong> · Questões: <strong>${sl.qResp}</strong> · Flashcards rev.: <strong>${sl.fcRev}</strong><br>` +
               `Redações: <strong>${sl.red}</strong> · Sprints: <strong>${sl.spr}</strong> · Tempo: <strong>${Math.floor(sl.seg / 60)} min</strong><br>` +
               `Alterado em: <span class="mono">${esc(formatarDataHoraBr(cfg.localUpdatedAt))}</span>`;
           }
           if (rEl) {
-            rEl.innerHTML =
-              `<strong>Nuvem (${esc(rMeta.deviceName || "Outro aparelho")})</strong><br>` +
+            rEl.innerHTML = `<strong>${remoteExists ? `Firebase (${esc(rMeta.deviceName || "Outro aparelho")})` : "Firebase (sem backup)"}</strong><br>` +
               `XP: <strong>${sr.xp.toLocaleString("pt-BR")}</strong> · Questões: <strong>${sr.qResp}</strong> · Flashcards rev.: <strong>${sr.fcRev}</strong><br>` +
               `Redações: <strong>${sr.red}</strong> · Sprints: <strong>${sr.spr}</strong> · Tempo: <strong>${Math.floor(sr.seg / 60)} min</strong><br>` +
-              `Salvo em: <span class="mono">${esc(formatarDataHoraBr(rMeta.updatedAt || (gistPendingConflict.remoteGist && gistPendingConflict.remoteGist.updated_at)))}</span>`;
+              `Salvo em: <span class="mono">${esc(formatarDataHoraBr(rMeta.updatedAt))}</span>`;
           }
+          const remoteChoice = $("btnGistResolveRemote");
+          if (remoteChoice) remoteChoice.disabled = busy || !remoteExists;
         } else {
           confBox.hidden = true;
         }
@@ -9287,8 +9248,8 @@
             conflictStatus.hidden = false;
             conflictStatus.className = `inline-alert show ${isError ? (gistUiState === "offline" ? "warn" : "err") : "warn"}`;
             conflictStatus.textContent = gistSyncInFlight
-              ? (gistUiMsg || "Sincronização em andamento. Aguarde alguns instantes…")
-              : (gistSyncError || gistUiMsg || "Não foi possível concluir a sincronização. Verifique a conexão e tente novamente.");
+              ? (gistUiMsg || "Sincronização em andamento. Aguarde…")
+              : (gistSyncError || gistUiMsg || "Verifique a conexão antes de escolher uma versão.");
           } else {
             conflictStatus.hidden = true;
             conflictStatus.className = "inline-alert";
@@ -9296,190 +9257,9 @@
           }
         }
       }
-      return st;
     }
 
-    function agendarSyncGist(delayMs = 6000) {
-      if (gistDebounceTimer) clearTimeout(gistDebounceTimer);
-      const cfg = lerCfgGist();
-      if (!cfg.token || cfg.auto === false || gistPendingConflict) return;
-      if (navigator.onLine === false) return;
-      gistDebounceTimer = setTimeout(() => {
-        gistDebounceTimer = null;
-        const cur = lerCfgGist();
-        if (!cur.token || cur.auto === false || !cur.localDirty || gistPendingConflict || navigator.onLine === false) return;
-        sincronizarGist({ reason: "auto", silent: true });
-      }, delayMs);
-    }
-
-    function marcarDirtySyncGist(delayMs = 6000, fromTimer = false) {
-      if (!gistSyncReady || gistSyncApplying) return;
-      const cfg = lerCfgGist();
-      if (!cfg.token) return;
-      if (fromTimer) {
-        const now = Date.now();
-        if (now - gistLastTimerMarkMs < 90000) return;
-        gistLastTimerMarkMs = now;
-      }
-      cfg.localDirty = true;
-      cfg.localUpdatedAt = new Date().toISOString();
-      salvarCfgGist(cfg);
-      if (gistUiState === "err") gistUiState = "pending";
-      atualizarUISyncGist();
-      if (cfg.auto !== false) agendarSyncGist(delayMs);
-    }
-
-    function githubHeaders(token, hasBody = false) {
-      const h = {
-        "Accept": "application/vnd.github+json",
-        "Authorization": `Bearer ${token}`
-      };
-      if (hasBody) h["Content-Type"] = "application/json";
-      return h;
-    }
-
-    function traduzirErroGithub(status, bodyText) {
-      if (status === 401) return "Token do GitHub inválido ou expirado. Gere um novo token e atualize aqui.";
-      if (status === 403) {
-        if (/rate limit/i.test(bodyText || "")) return "Limite temporário da API do GitHub atingido. Aguarde alguns minutos.";
-        return "Sem permissão no GitHub. Confirme que o token tem acesso 'Gists: Read and write' (ou escopo 'gist').";
-      }
-      if (status === 404) return "Gist não encontrado (foi apagado ou o ID está incorreto).";
-      if (status === 422) return "O GitHub rejeitou o payload do Gist (verifique o tamanho do backup).";
-      return `Erro HTTP ${status} ao comunicar com o GitHub.`;
-    }
-
-    async function ghRequestText(url, opts = {}) {
-      let controller = null;
-      let timeoutId = null;
-      let timedOut = false;
-      const { syncStep = "concluir a solicitação", ...fetchOpts } = opts || {};
-      try {
-        const requestOpts = { cache: "no-store", ...fetchOpts };
-        if (typeof AbortController !== "undefined") {
-          controller = new AbortController();
-          requestOpts.signal = controller.signal;
-        }
-        const request = (async () => {
-          const resp = await fetch(url, requestOpts);
-          const txt = await resp.text();
-          return { resp, txt };
-        })();
-        const deadline = new Promise((_, reject) => {
-          timeoutId = setTimeout(() => {
-            timedOut = true;
-            if (controller) { try { controller.abort(); } catch (_) {} }
-            const e = new Error(`O GitHub demorou mais de ${Math.ceil(GIST_REQUEST_TIMEOUT_MS / 1000)} segundos para ${syncStep}. Tente novamente com uma conexão estável.`);
-            e.isTimeout = true;
-            reject(e);
-          }, GIST_REQUEST_TIMEOUT_MS);
-        });
-        return await Promise.race([request, deadline]);
-      } catch (err) {
-        if (timedOut || (err && err.isTimeout)) throw err;
-        const e = new Error("Sem conexão com o GitHub (ou bloqueado por prévia/extensão). Seus dados seguem salvos localmente.");
-        e.isNetwork = true;
-        throw e;
-      } finally {
-        if (timeoutId) clearTimeout(timeoutId);
-      }
-    }
-
-    async function ghFetchJson(url, opts) {
-      const { resp, txt } = await ghRequestText(url, opts);
-      if (!resp.ok) {
-        const e = new Error(traduzirErroGithub(resp.status, txt));
-        e.status = resp.status;
-        throw e;
-      }
-      return txt ? JSON.parse(txt) : null;
-    }
-
-    async function localizarGistExistente(token) {
-      let melhor = null;
-      for (let page = 1; page <= 3; page++) {
-        const list = await ghFetchJson(`${GIST_API_BASE}?per_page=100&page=${page}`, {
-          method: "GET",
-          headers: githubHeaders(token),
-          syncStep: "listar seus Gists"
-        });
-        if (!Array.isArray(list) || !list.length) break;
-        for (let i = 0; i < list.length; i++) {
-          const g = list[i];
-          const hasFile = g && g.files && Object.prototype.hasOwnProperty.call(g.files, GIST_FILENAME);
-          const hasTag = g && typeof g.description === "string" && g.description.includes("[QGK-TATICO-SYNC]");
-          if (!hasFile && !hasTag) continue;
-          if (!melhor) {
-            melhor = g;
-          } else {
-            const prefCur = (g.public === false ? 1 : 0);
-            const prefBest = (melhor.public === false ? 1 : 0);
-            if (prefCur > prefBest || (prefCur === prefBest && String(g.updated_at || "") > String(melhor.updated_at || ""))) {
-              melhor = g;
-            }
-          }
-        }
-        // Gists are listed newest-first. A matching secret Gist on this page
-        // is the usual target, so skip unnecessary pagination on first connect.
-        if (melhor && melhor.public === false) return melhor.id;
-        if (list.length < 100) break;
-      }
-      return melhor ? melhor.id : null;
-    }
-
-    async function baixarGistPayload(token, gistId) {
-      const gist = await ghFetchJson(`${GIST_API_BASE}/${encodeURIComponent(gistId)}`, {
-        method: "GET",
-        headers: githubHeaders(token),
-        syncStep: "ler o Gist salvo"
-      });
-      const files = (gist && gist.files) || {};
-      const file = files[GIST_FILENAME] || Object.values(files).find(f => f && f.filename && f.filename.endsWith(".json"));
-      if (!file) return { gist, payload: null, sizeBytes: 0 };
-      let content = file.content || "";
-      if (file.truncated && file.raw_url) {
-        const result = await ghRequestText(file.raw_url, { method: "GET", syncStep: "baixar o arquivo completo do Gist" });
-        if (!result.resp.ok) throw new Error(`Falha ao baixar conteúdo completo do Gist (HTTP ${result.resp.status}).`);
-        content = result.txt;
-      }
-      if (!content.trim()) return { gist, payload: null, sizeBytes: 0 };
-      const payload = JSON.parse(content);
-      return { gist, payload, sizeBytes: content.length };
-    }
-
-    async function enviarPayloadParaGist(cfg, payload, isCreate) {
-      const nowIso = new Date().toISOString();
-      const syncId = gerarSyncId();
-      const nextSeq = (Number(cfg.lastSyncSeq) || 0) + 1;
-      const envelope = {
-        ...payload,
-        _syncMeta: {
-          syncId,
-          seq: nextSeq,
-          updatedAt: nowIso,
-          deviceName: cfg.deviceName || detectarNomeAparelho(),
-          appVersion: QGK_BUILD_VER
-        }
-      };
-      const serialized = JSON.stringify(envelope);
-      const body = JSON.stringify({
-        description: GIST_DESC,
-        ...(isCreate ? { public: false } : {}),
-        files: {
-          [GIST_FILENAME]: { content: serialized }
-        }
-      });
-      const url = isCreate ? GIST_API_BASE : `${GIST_API_BASE}/${encodeURIComponent(cfg.gistId)}`;
-      const gist = await ghFetchJson(url, {
-        method: isCreate ? "POST" : "PATCH",
-        headers: githubHeaders(cfg.token, true),
-        body,
-        syncStep: isCreate ? "criar o Gist" : "atualizar o Gist"
-      });
-      return { gist, syncId, nextSeq, nowIso, sizeBytes: serialized.length };
-    }
-
-    async function montarPayloadBackupAsync() {
+async function montarPayloadBackupAsync() {
       const payload = montarPayloadBackup();
       // Preserva deltas _seedRef de questões do acervo que ainda não tenham sido expandidas na memória
       if (!archiveLoaded) {
@@ -9578,251 +9358,370 @@
       }
     }
 
+async function carregarFirebaseSdk() {
+      if (firebaseModules) return firebaseModules;
+      if (firebaseModulesPromise) return firebaseModulesPromise;
+      firebaseModulesPromise = (async () => {
+        const cfg = window.QGK_FIREBASE_CONFIG;
+        if (!cfg || !cfg.apiKey || !cfg.authDomain || !cfg.projectId || !cfg.appId) {
+          throw new Error("A configuração Web do Firebase está incompleta. Verifique firebase-config.js.");
+        }
+        const base = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/`;
+        const [appMod, authMod, firestoreMod] = await Promise.all([
+          import(`${base}firebase-app.js`),
+          import(`${base}firebase-auth.js`),
+          import(`${base}firebase-firestore.js`)
+        ]);
+        firebaseAppInstance = appMod.getApps().find(a => a.name === "qgk-tatico") || appMod.initializeApp(cfg, "qgk-tatico");
+        firebaseAuthInstance = authMod.getAuth(firebaseAppInstance);
+        firebaseDbInstance = firestoreMod.getFirestore(firebaseAppInstance);
+        try { await authMod.setPersistence(firebaseAuthInstance, authMod.browserLocalPersistence); } catch (_) {}
+        try { firebaseAuthInstance.languageCode = navigator.language || "pt-BR"; } catch (_) {}
+        firebaseModules = { app: appMod, auth: authMod, firestore: firestoreMod };
+        return firebaseModules;
+      })();
+      try {
+        return await firebaseModulesPromise;
+      } catch (err) {
+        firebaseModulesPromise = null;
+        throw err;
+      }
+    }
+
+    function firebaseDocRef(uid = firebaseUser && firebaseUser.uid) {
+      if (!uid || !firebaseModules || !firebaseDbInstance) throw new Error("Entre com Google antes de acessar o Firestore.");
+      return firebaseModules.firestore.doc(firebaseDbInstance, "users", uid, FIREBASE_SYNC_COLLECTION, FIREBASE_SYNC_DOCUMENT);
+    }
+
+    function aguardarFirebase(promise, etapa) {
+      let timer = null;
+      const prazo = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(`O Firebase demorou mais de 12 segundos para ${etapa}. A gravação pode ter sido concluída; consulte a nuvem novamente antes de escolher uma cópia.`);
+          err.isTimeout = true;
+          reject(err);
+        }, 12000);
+      });
+      return Promise.race([promise, prazo]).finally(() => { if (timer) clearTimeout(timer); });
+    }
+
+    function traduzirErroFirebase(err) {
+      if (!err) return "Falha desconhecida ao sincronizar com o Firebase.";
+      const code = String(err.code || "");
+      if (err.code === "qgk/payload-too-large") return "O backup ultrapassa o limite seguro de tamanho do Firestore. Nenhuma cópia foi sobrescrita; use o backup JSON local.";
+      if (err.code === "qgk/remote-changed") return "A cópia do Firebase mudou durante a operação. Consulte novamente antes de escolher qual versão manter.";
+      if (code.includes("unauthorized-domain")) return "Este domínio ainda não está autorizado no Firebase Authentication. Autorize o endereço exato do app em Authentication → Settings → Authorized domains.";
+      if (code.includes("operation-not-allowed")) return "O login Google ainda não está habilitado em Firebase Authentication → Sign-in method.";
+      if (code.includes("permission-denied") || code.includes("missing-or-insufficient-permissions")) return "O Firestore recusou o acesso. Publique as regras seguras de Firestore indicadas para o QGK e confirme que entrou com Google.";
+      if (code.includes("unauthenticated")) return "A sessão Google expirou. Entre novamente no Firebase.";
+      if (code.includes("unavailable") || code.includes("network-request-failed")) return "Sem resposta do Firebase. Verifique a conexão; seus dados locais foram mantidos.";
+      if (err.isTimeout) return err.message;
+      if (err.isNetwork) return err.message;
+      return err.message || "Falha ao comunicar com o Firebase.";
+    }
+
+    async function lerBackupFirebase() {
+      if (!firebaseUser) throw new Error("Entre com Google antes de sincronizar.");
+      const ref = firebaseDocRef();
+      const snap = await aguardarFirebase(firebaseModules.firestore.getDocFromServer(ref), "ler o backup na nuvem");
+      if (!snap.exists()) return { exists: false, payload: null, meta: null, ref };
+      const d = snap.data() || {};
+      if (typeof d.payloadJson !== "string" || !d.payloadJson) throw new Error("O documento no Firestore não contém um backup QGK válido.");
+      let payload;
+      try { payload = JSON.parse(d.payloadJson); }
+      catch (_) { throw new Error("O JSON do backup no Firestore está inválido. Nenhuma cópia foi aplicada."); }
+      const embedded = payload && payload._syncMeta || {};
+      return {
+        exists: true,
+        payload,
+        ref,
+        meta: {
+          syncId: d.syncId || embedded.syncId || null,
+          seq: Number(d.seq || embedded.seq) || 0,
+          updatedAt: d.updatedAt || embedded.updatedAt || null,
+          deviceName: d.deviceName || embedded.deviceName || "Outro aparelho",
+          appVersion: d.appVersion || embedded.appVersion || "",
+          sizeBytes: Number(d.sizeBytes) || new TextEncoder().encode(d.payloadJson).length
+        }
+      };
+    }
+
+    async function gravarBackupFirebase(cfg, payload, expectedSyncId) {
+      if (!firebaseUser) throw new Error("Entre com Google antes de sincronizar.");
+      const nowIso = new Date().toISOString();
+      const syncId = gerarSyncId();
+      const nextSeq = (Number(cfg.lastSyncSeq) || 0) + 1;
+      const envelope = {
+        ...payload,
+        _syncMeta: {
+          syncId,
+          seq: nextSeq,
+          updatedAt: nowIso,
+          deviceName: cfg.deviceName || detectarNomeAparelho(),
+          appVersion: QGK_APP_VER
+        }
+      };
+      const payloadJson = JSON.stringify(envelope);
+      const sizeBytes = new TextEncoder().encode(payloadJson).length;
+      if (sizeBytes > FIREBASE_MAX_DOC_BYTES) {
+        const e = new Error("O backup ultrapassa o limite seguro de tamanho do Firestore. Nenhuma cópia foi sobrescrita; use o backup JSON local.");
+        e.code = "qgk/payload-too-large";
+        throw e;
+      }
+      const ref = firebaseDocRef();
+      const record = {
+        ownerUid: firebaseUser.uid,
+        payloadJson,
+        syncId,
+        seq: nextSeq,
+        updatedAt: nowIso,
+        deviceName: cfg.deviceName || detectarNomeAparelho(),
+        appVersion: QGK_APP_VER,
+        sizeBytes,
+        updatedAtServer: firebaseModules.firestore.serverTimestamp()
+      };
+      const expected = expectedSyncId || null;
+      const write = firebaseModules.firestore.runTransaction(firebaseDbInstance, async tx => {
+        const snap = await tx.get(ref);
+        const currentId = snap.exists() ? (snap.data().syncId || null) : null;
+        if (currentId !== expected) {
+          const e = new Error("A cópia remota mudou desde a última leitura; o envio foi cancelado para não sobrescrevê-la sem nova escolha.");
+          e.code = "qgk/remote-changed";
+          throw e;
+        }
+        tx.set(ref, record);
+      });
+      await aguardarFirebase(write, "salvar o backup no Firestore");
+      return { syncId, nextSeq, nowIso, sizeBytes };
+    }
+
+    function agendarSyncGist(delayMs = 6000) {
+      if (gistDebounceTimer) clearTimeout(gistDebounceTimer);
+      const cfg = lerCfgGist();
+      if (!firebaseUser || cfg.auto === false || gistPendingConflict || navigator.onLine === false) return;
+      gistDebounceTimer = setTimeout(() => {
+        gistDebounceTimer = null;
+        const cur = lerCfgGist();
+        if (!firebaseUser || cur.auto === false || !cur.localDirty || gistPendingConflict || navigator.onLine === false) return;
+        sincronizarGist({ reason: "auto", silent: true });
+      }, delayMs);
+    }
+
+    function marcarDirtySyncGist(delayMs = 6000, fromTimer = false) {
+      if (!gistSyncReady || gistSyncApplying || !firebaseUser) return;
+      const cfg = lerCfgGist();
+      if (fromTimer) {
+        const now = Date.now();
+        if (now - gistLastTimerMarkMs < 90000) return;
+        gistLastTimerMarkMs = now;
+      }
+      cfg.localDirty = true;
+      cfg.localUpdatedAt = new Date().toISOString();
+      salvarCfgGist(cfg);
+      if (gistUiState === "err") gistUiState = "pending";
+      atualizarUISyncGist();
+      if (cfg.auto !== false) agendarSyncGist(delayMs);
+    }
+
     async function sincronizarGist(opts = {}) {
       const { reason = "manual", silent = false, forcePush = false, forcePull = false } = opts;
       if (gistSyncInFlight) {
-        // Não descarte uma escolha explícita feita enquanto a checagem automática/manual
-        // ainda está terminando: execute-a em seguida, na mesma ordem do usuário.
         if (forcePush || forcePull) {
           const activeSync = gistSyncInFlight;
-          return Promise.resolve(activeSync).catch(() => false).then(() =>
-            sincronizarGist({ ...opts, reason: reason || "resolve" })
-          );
+          return Promise.resolve(activeSync).catch(() => false).then(() => sincronizarGist({ ...opts, reason: reason || "resolve" }));
         }
         if (reason === "auto") gistSyncQueued = true;
         return gistSyncInFlight;
       }
-      const cfg = lerCfgGist();
-      if (!cfg.token) return false;
+      if (!firebaseUser || !firebaseModules) {
+        gistUiState = "err";
+        gistSyncError = gistUiMsg = "Entre com a mesma conta Google para acessar seu backup Firebase.";
+        atualizarUISyncGist();
+        if (!silent) setAlertaGist("warn", gistUiMsg);
+        return false;
+      }
       if (navigator.onLine === false) {
         gistUiState = "offline";
-        gistSyncError = gistUiMsg = "Sem conexão com a internet. A escolha foi mantida; tente novamente quando voltar a conexão.";
+        gistSyncError = gistUiMsg = "Sem conexão com a internet. Seu progresso continua salvo neste aparelho.";
         atualizarUISyncGist();
         if (!silent) setAlertaGist("warn", gistUiMsg);
         return false;
       }
 
-      // Adia o corpo para um microtask: gistSyncInFlight já estará definido quando
-      // a UI for atualizada, então os botões travam e o estado SINCRONIZANDO aparece.
       gistSyncInFlight = Promise.resolve().then(async () => {
         gistUiState = "busy";
         gistSyncError = "";
-        gistUiMsg = forcePull ? "Baixando a versão escolhida da nuvem…" : forcePush ? "Enviando a versão escolhida deste aparelho…" : "Preparando dados locais…";
+        gistUiMsg = forcePull ? "Lendo a versão escolhida do Firebase…" : forcePush ? "Preparando o envio escolhido…" : "Preparando dados locais…";
         if (!silent) setAlertaGist("", "");
         atualizarUISyncGist();
         gistLastCheckMs = Date.now();
-
+        let localPayload = null;
         try {
-          // A sincronização não depende do carregamento do catálogo inteiro: o backup
-          // assíncrono já preserva deltas _seedRef diretamente do IndexedDB.
-          let curCfg = lerCfgGist();
-          gistUiMsg = "Preparando dados locais…";
+          const cfg = lerCfgGist();
+          const localUpdatedAtSnapshot = cfg.localUpdatedAt;
+          localPayload = await montarPayloadBackupAsync();
+          gistUiMsg = "Lendo backup no Firestore…";
           atualizarUISyncGist();
-          const localPayload = await montarPayloadBackupAsync();
-          const localSum = resumirPayloadSync(localPayload);
+          let remote = await lerBackupFirebase();
+          let remotePayload = remote.payload;
+          let remoteMeta = remote.meta || {};
+          let remoteSyncId = remoteMeta.syncId || null;
+          let remoteSeq = Number(remoteMeta.seq) || 0;
+          let remoteValid = Boolean(remote.exists && remotePayload && typeof remotePayload === "object" && (remotePayload.estado || Array.isArray(remotePayload.questoes)));
+          if (remoteSeq > (cfg.lastSyncSeq || 0)) { cfg.lastSyncSeq = remoteSeq; salvarCfgGist(cfg); }
 
-          // 1. Descobre Gist existente se ainda não há gistId salvo
-          if (!curCfg.gistId) {
-            gistUiMsg = "Procurando Gist…";
+          const conflictWith = (currentRemote) => {
+            const exists = Boolean(currentRemote && currentRemote.exists && currentRemote.payload);
+            return {
+              localPayload,
+              remotePayload: exists ? currentRemote.payload : payloadVazioFirebase(),
+              remoteMeta: exists ? (currentRemote.meta || {}) : { deviceName: "Sem backup" },
+              remoteExists: exists
+            };
+          };
+          const showConflict = (message = "Foram encontradas versões diferentes. Escolha qual manter.") => {
+            gistPendingConflict = conflictWith(remote);
+            gistUiState = "conflict";
+            gistSyncError = "";
+            gistUiMsg = message;
+            setAlertaGist("warn", message);
+            if (reason !== "auto") showToast({ type: "warn", kicker: "CONFLITO FIREBASE", title: "Escolha qual versão manter", desc: "As cópias local e na nuvem foram preservadas." });
             atualizarUISyncGist();
-            const foundId = await localizarGistExistente(curCfg.token);
-            if (foundId) {
-              curCfg.gistId = foundId;
-              salvarCfgGist(curCfg);
-            } else {
-              if (forcePull) {
-                throw new Error("Nenhum backup QGK Tático encontrado na sua conta do GitHub ainda.");
-              }
-              gistUiMsg = "Criando backup na nuvem…";
-              atualizarUISyncGist();
-              const res = await enviarPayloadParaGist(curCfg, localPayload, true);
-              curCfg.gistId = res.gist.id;
-              curCfg.lastSyncedId = res.syncId;
-              curCfg.lastSyncSeq = res.nextSeq;
-              curCfg.lastSyncedAt = res.nowIso;
-              curCfg.lastSyncedDevice = curCfg.deviceName;
-              curCfg.lastSizeBytes = res.sizeBytes;
-              curCfg.localDirty = false;
-              curCfg.remotePendingNotify = false;
-              salvarCfgGist(curCfg);
-              gistSyncError = "";
-              gistPendingConflict = null;
-              gistUiState = "ok";
-              gistUiMsg = `Gist secreto criado e sincronizado (${formatarBytesCurto(res.sizeBytes)}).`;
-              if (!silent) {
-                setAlertaGist("ok", gistUiMsg);
-                showToast({ type: "ok", kicker: "NUVEM CONECTADA", title: "Gist secreto criado!", desc: "Seu progresso já está salvo no GitHub." });
-              }
-              return true;
-            }
-          }
+            return false;
+          };
 
-          // 2. Lê estado remoto do Gist
-          let remote;
-          try {
-            gistUiMsg = "Lendo backup da nuvem…";
+          const doPush = async (msg, expectedId = remoteSyncId) => {
+            const cfgNow = lerCfgGist();
+            const snapAt = localUpdatedAtSnapshot;
+            gistUiMsg = "Salvando backup no Firestore…";
             atualizarUISyncGist();
-            remote = await baixarGistPayload(curCfg.token, curCfg.gistId);
-          } catch (err) {
-            if (err && err.status === 404 && !forcePull) {
-              curCfg.gistId = "";
-              curCfg.lastSyncedId = null;
-              salvarCfgGist(curCfg);
-              gistUiMsg = "Criando backup na nuvem…";
-              atualizarUISyncGist();
-              const res = await enviarPayloadParaGist(curCfg, localPayload, true);
-              curCfg.gistId = res.gist.id;
-              curCfg.lastSyncedId = res.syncId;
-              curCfg.lastSyncSeq = res.nextSeq;
-              curCfg.lastSyncedAt = res.nowIso;
-              curCfg.lastSyncedDevice = curCfg.deviceName;
-              curCfg.lastSizeBytes = res.sizeBytes;
-              curCfg.localDirty = false;
-              curCfg.remotePendingNotify = false;
-              salvarCfgGist(curCfg);
-              gistSyncError = "";
-              gistPendingConflict = null;
-              gistUiState = "ok";
-              gistUiMsg = "O Gist anterior não existia mais; um novo Gist secreto foi criado com seus dados locais.";
-              if (!silent) setAlertaGist("ok", gistUiMsg);
-              return true;
-            }
-            throw err;
-          }
-
-          const remotePayload = remote.payload;
-          const remoteMeta = (remotePayload && remotePayload._syncMeta) || {};
-          const remoteSyncId = remoteMeta.syncId || (remote.gist && remote.gist.updated_at) || null;
-          const remoteSeq = Number(remoteMeta.seq) || 0;
-          const remoteSum = resumirPayloadSync(remotePayload);
-          const remoteValid = Boolean(remotePayload && typeof remotePayload === "object" && (remotePayload.estado || Array.isArray(remotePayload.questoes)));
-
-          if (remoteSeq > (curCfg.lastSyncSeq || 0)) {
-            curCfg.lastSyncSeq = remoteSeq;
-          }
-
-          const doPush = async (msg) => {
-            const snapAt = curCfg.localUpdatedAt;
-            gistUiMsg = "Enviando dados para a nuvem…";
-            atualizarUISyncGist();
-            const res = await enviarPayloadParaGist(curCfg, localPayload, false);
+            const res = await gravarBackupFirebase(cfgNow, localPayload, expectedId);
             const latest = lerCfgGist();
             const changedMidFlight = Boolean(latest.localUpdatedAt && latest.localUpdatedAt !== snapAt);
-            curCfg.lastSyncedId = res.syncId;
-            curCfg.lastSyncSeq = res.nextSeq;
-            curCfg.lastSyncedAt = res.nowIso;
-            curCfg.lastSyncedDevice = curCfg.deviceName;
-            curCfg.lastSizeBytes = res.sizeBytes;
-            curCfg.localDirty = changedMidFlight;
-            curCfg.localUpdatedAt = latest.localUpdatedAt || curCfg.localUpdatedAt;
-            curCfg.remotePendingNotify = false;
-            salvarCfgGist(curCfg);
+            const nextCfg = {
+              ...latest,
+              lastSyncedId: res.syncId,
+              lastSyncSeq: res.nextSeq,
+              lastSyncedAt: res.nowIso,
+              lastSyncedDevice: cfgNow.deviceName,
+              lastSizeBytes: res.sizeBytes,
+              localDirty: changedMidFlight,
+              localUpdatedAt: latest.localUpdatedAt || cfgNow.localUpdatedAt,
+              remotePendingNotify: false
+            };
+            salvarCfgGist(nextCfg);
             if (changedMidFlight) gistSyncQueued = true;
             gistSyncError = "";
             gistPendingConflict = null;
             gistUiState = changedMidFlight ? "pending" : "ok";
-            gistUiMsg = msg || `Progresso enviado para a nuvem (${formatarBytesCurto(res.sizeBytes)}).`;
+            gistUiMsg = msg || `Backup salvo no Firebase (${formatarBytesCurto(res.sizeBytes)}).`;
             if (!silent) {
               setAlertaGist("ok", gistUiMsg);
-              showToast({ type: "ok", kicker: "SINCRONIZADO", title: "Progresso enviado para a nuvem." });
+              showToast({ type: "ok", kicker: "FIREBASE", title: "Progresso sincronizado com segurança." });
             }
           };
 
-          const doPull = async () => {
-            if (!remoteValid) throw new Error("O Gist encontrado não contém um backup válido do QGK Tático.");
-            gistUiMsg = "Aplicando dados da nuvem…";
+          const doPull = async (freshRemote = null) => {
+            const latestRemote = freshRemote || await lerBackupFirebase();
+            const valid = Boolean(latestRemote.exists && latestRemote.payload && typeof latestRemote.payload === "object");
+            if (!valid) throw new Error("Ainda não existe backup no Firebase. A cópia local não foi alterada.");
+            const latestMeta = latestRemote.meta || {};
+            const latestId = latestMeta.syncId || null;
+            if (gistPendingConflict && (gistPendingConflict.remoteMeta?.syncId || null) !== latestId) {
+              remote = latestRemote; remotePayload = latestRemote.payload; remoteMeta = latestMeta; remoteSyncId = latestId; remoteValid = true;
+              return showConflict("A cópia da nuvem mudou desde a comparação. Confira novamente antes de substituir os dados locais.");
+            }
+            gistUiMsg = "Aplicando dados do Firebase…";
             atualizarUISyncGist();
-            await aplicarPayloadBackup(remotePayload);
-            curCfg.lastSyncedId = remoteSyncId;
-            curCfg.lastSyncSeq = Math.max(curCfg.lastSyncSeq || 0, remoteSeq);
-            curCfg.lastSyncedAt = remoteMeta.updatedAt || (remote.gist && remote.gist.updated_at) || new Date().toISOString();
-            curCfg.lastSyncedDevice = remoteMeta.deviceName || "Outro aparelho";
-            curCfg.lastSizeBytes = remote.sizeBytes;
-            curCfg.localDirty = false;
-            curCfg.remotePendingNotify = false;
-            salvarCfgGist(curCfg);
-            gistSyncError = "";
-            gistPendingConflict = null;
-            gistUiState = "ok";
-            gistUiMsg = `Progresso atualizado a partir de ${curCfg.lastSyncedDevice}.`;
+            await aplicarPayloadBackup(latestRemote.payload);
+            const nextCfg = lerCfgGist();
+            nextCfg.lastSyncedId = latestId;
+            nextCfg.lastSyncSeq = Math.max(Number(nextCfg.lastSyncSeq) || 0, Number(latestMeta.seq) || 0);
+            nextCfg.lastSyncedAt = latestMeta.updatedAt || new Date().toISOString();
+            nextCfg.lastSyncedDevice = latestMeta.deviceName || "Outro aparelho";
+            nextCfg.lastSizeBytes = Number(latestMeta.sizeBytes) || 0;
+            nextCfg.localDirty = false;
+            nextCfg.remotePendingNotify = false;
+            salvarCfgGist(nextCfg);
+            gistSyncError = ""; gistPendingConflict = null; gistUiState = "ok";
+            gistUiMsg = `Progresso atualizado a partir de ${nextCfg.lastSyncedDevice}.`;
             if (!silent) setAlertaGist("ok", gistUiMsg);
-            showToast({
-              type: "ok",
-              kicker: "NUVEM ATUALIZADA",
-              title: "Progresso sincronizado!",
-              desc: `Dados recebidos de ${curCfg.lastSyncedDevice} (${remoteSum.xp.toLocaleString("pt-BR")} XP).`
-            });
+            showToast({ type: "ok", kicker: "FIREBASE ATUALIZADO", title: "Progresso recebido com segurança.", desc: `Dados de ${nextCfg.lastSyncedDevice}.` });
+            return true;
           };
 
-          // 3. Decide ação (push / pull / noop / conflito)
           if (forcePush) {
-            await doPush("Dados deste aparelho enviados para o GitHub Gist.");
+            if (gistPendingConflict) {
+              const shownId = gistPendingConflict.remoteExists ? (gistPendingConflict.remoteMeta?.syncId || null) : null;
+              if (shownId !== remoteSyncId) return showConflict("A nuvem mudou desde que o conflito apareceu. Revise as versões antes de enviar.");
+            }
+            await doPush("Dados deste aparelho enviados para o Firebase.", remoteSyncId);
             return true;
           }
           if (forcePull) {
-            await doPull();
-            return true;
+            if (!remoteValid) throw new Error("Ainda não existe backup no Firebase. A cópia local foi mantida.");
+            return await doPull(remote);
           }
           if (!remoteValid) {
-            await doPush("Gist inicializado com os dados deste aparelho.");
-            return true;
+            return showConflict("O Firebase ainda não tem backup. Escolha explicitamente qual cópia inicializar.");
           }
 
-          const remoteUnchanged = Boolean(curCfg.lastSyncedId && remoteSyncId === curCfg.lastSyncedId);
+          // Sem um syncId local ainda não existe uma base confiável para saber se este aparelho está vazio.
+          // Exija escolha explícita na primeira vinculação, inclusive em um aparelho aparentemente novo.
+          if (!cfg.lastSyncedId) {
+            return showConflict("Este aparelho ainda não foi vinculado ao Firebase. Compare as versões e escolha qual manter.");
+          }
+
+          const remoteUnchanged = Boolean(cfg.lastSyncedId && remoteSyncId && remoteSyncId === cfg.lastSyncedId);
           if (remoteUnchanged) {
-            if (curCfg.localDirty) {
-              await doPush();
+            if (cfg.localDirty) {
+              await doPush("Progresso atualizado no Firebase.", remoteSyncId);
             } else {
-              curCfg.remotePendingNotify = false;
-              salvarCfgGist(curCfg);
-              gistPendingConflict = null;
-              gistUiState = "ok";
-              gistUiMsg = "Tudo já está em dia com a nuvem.";
+              const nextCfg = { ...cfg, remotePendingNotify: false };
+              salvarCfgGist(nextCfg);
+              gistPendingConflict = null; gistUiState = "ok"; gistUiMsg = "Tudo já está em dia com o Firebase.";
               if (!silent) setAlertaGist("ok", gistUiMsg);
             }
             return true;
           }
 
-          // Remoto é diferente (novo ou primeiro vínculo neste aparelho)
-          if ((!curCfg.localDirty && curCfg.lastSyncedId) || (!curCfg.lastSyncedId && localSum.score === 0)) {
+          if (!cfg.localDirty) {
             if (silent && usuarioEmSessaoAtiva()) {
-              curCfg.remotePendingNotify = true;
-              salvarCfgGist(curCfg);
+              const nextCfg = { ...cfg, remotePendingNotify: true };
+              salvarCfgGist(nextCfg);
               gistUiState = "pending";
-              gistUiMsg = "Há progresso mais recente na nuvem. Clique em 'Sincronizar Agora' ao terminar a atividade atual.";
+              gistUiMsg = "Há progresso novo no Firebase. Sincronize ao terminar a atividade atual.";
               return false;
             }
-            await doPull();
-            return true;
+            return await doPull(remote);
           }
 
-          // Primeiro vínculo onde local tem dados e nuvem está zerada
-          if (!curCfg.lastSyncedId && remoteSum.score === 0 && localSum.score > 0) {
-            await doPush("Nuvem estava vazia; progresso deste aparelho foi enviado.");
-            return true;
-          }
-
-          // Ambos têm alterações divergentes -> conflito seguro (sem sobrescrever)
-          gistPendingConflict = { localPayload, remotePayload, remoteGist: remote.gist };
-          gistUiState = "conflict";
-          gistSyncError = "";
-          gistUiMsg = "Conflito detectado: escolha qual versão manter.";
-          setAlertaGist("warn", "Conflito detectado: escolha abaixo qual versão manter.");
-          if (reason !== "auto") {
-            showToast({ type: "warn", kicker: "CONFLITO DE SYNC", title: "Escolha qual versão manter", desc: "Há alterações diferentes neste aparelho e no GitHub Gist." });
-          } else {
-            showToast({ type: "warn", kicker: "SINCRONIZAÇÃO", title: "Conflito detectado", desc: "Clique em CONFLITO no topo para escolher qual cópia manter." });
-          }
-          return false;
+          return showConflict();
         } catch (err) {
-          console.warn("[QGK] Erro na sincronização Gist:", err);
+          console.warn("[QGK] Erro na sincronização Firebase:", err);
+          if (err && err.code === "qgk/remote-changed" && localPayload) {
+            try {
+              const fresh = await lerBackupFirebase();
+              gistPendingConflict = {
+                localPayload,
+                remotePayload: fresh.payload || payloadVazioFirebase(),
+                remoteMeta: fresh.meta || { deviceName: "Sem backup" },
+                remoteExists: Boolean(fresh.exists && fresh.payload)
+              };
+              gistUiState = "conflict";
+              gistUiMsg = traduzirErroFirebase(err);
+              gistSyncError = gistUiMsg;
+              setAlertaGist("warn", gistUiMsg);
+              return false;
+            } catch (_) {}
+          }
           gistUiState = err && err.isNetwork ? "offline" : "err";
-          gistUiMsg = (err && err.message) ? err.message : "Falha desconhecida ao sincronizar.";
+          gistUiMsg = traduzirErroFirebase(err);
           gistSyncError = gistUiMsg;
           if (!silent || reason === "connect" || reason === "boot" || (err && err.isTimeout)) {
             setAlertaGist(err && err.isNetwork ? "warn" : "err", gistUiMsg);
             if (!silent || reason === "connect" || (err && err.isTimeout)) {
-              showToast({ type: err && err.isNetwork ? "warn" : "err", kicker: "NUVEM", title: "Não foi possível sincronizar", desc: gistUiMsg });
+              showToast({ type: err && err.isNetwork ? "warn" : "err", kicker: "FIREBASE", title: "Não foi possível sincronizar", desc: gistUiMsg });
             }
           }
           return false;
@@ -9840,195 +9739,170 @@
 
     function vincularEventosSyncGist() {
       const pill = $("cloudSyncPill");
-      if (pill) {
-        pill.addEventListener("click", () => {
-          irPara("importador");
-          const card = $("gistSyncCard");
-          if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
-        });
-      }
+      if (pill) pill.addEventListener("click", () => {
+        irPara("importador");
+        const card = $("gistSyncCard");
+        if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
 
-      const toggleBtn = $("btnGistToggleToken");
-      const tokInp = $("gistTokenInput");
-      if (toggleBtn && tokInp) {
-        toggleBtn.addEventListener("click", () => {
-          const showing = tokInp.type === "text";
-          tokInp.type = showing ? "password" : "text";
-          toggleBtn.textContent = showing ? "Mostrar" : "Ocultar";
-        });
-      }
-
-      const syncAutoCheck = (checked) => {
+      const syncAutoCheck = checked => {
         const cfg = lerCfgGist();
         cfg.auto = Boolean(checked);
         salvarCfgGist(cfg);
         atualizarUISyncGist();
-        if (cfg.auto && cfg.token && cfg.localDirty) agendarSyncGist(2000);
+        if (cfg.auto && firebaseUser && cfg.localDirty) agendarSyncGist(2000);
       };
-      if ($("gistAutoToggle")) $("gistAutoToggle").addEventListener("change", (e) => syncAutoCheck(e.target.checked));
-      if ($("gistAutoToggleConn")) $("gistAutoToggleConn").addEventListener("change", (e) => syncAutoCheck(e.target.checked));
+      if ($("gistAutoToggle")) $("gistAutoToggle").addEventListener("change", e => syncAutoCheck(e.target.checked));
+      if ($("gistAutoToggleConn")) $("gistAutoToggleConn").addEventListener("change", e => syncAutoCheck(e.target.checked));
 
-      if ($("btnGistConnect")) {
-        $("btnGistConnect").addEventListener("click", async () => {
-          const cfg = lerCfgGist();
-          const rawTok = ($("gistTokenInput") ? $("gistTokenInput").value : "").trim();
-          const token = rawTok || (gistEditMode ? cfg.token : "");
-          if (!token) {
-            setAlertaGist("err", "Cole seu token do GitHub (com permissão de Gists) antes de conectar.");
+      if ($("btnGistConnect")) $("btnGistConnect").addEventListener("click", async () => {
+        const devName = (($("gistDeviceInput") ? $("gistDeviceInput").value : "").trim() || lerCfgGist().deviceName || detectarNomeAparelho()).slice(0, 40);
+        const cfg = lerCfgGist();
+        cfg.deviceName = devName;
+        cfg.auto = $("gistAutoToggle") ? $("gistAutoToggle").checked : true;
+        salvarCfgGist(cfg);
+        if (firebaseUser && gistEditMode) {
+          gistEditMode = false;
+          atualizarUISyncGist();
+          setAlertaGist("ok", "Nome deste aparelho salvo.");
+          if (cfg.auto && cfg.localDirty) agendarSyncGist(1000);
+          return;
+        }
+        try {
+          const mods = await carregarFirebaseSdk();
+          const auth = firebaseAuthInstance;
+          if (firebaseUser) {
+            gistEditMode = false;
+            atualizarUISyncGist();
+            await sincronizarGist({ reason: "connect", silent: false });
             return;
           }
-          if (/[^\x21-\x7E]/.test(token)) {
-            setAlertaGist("err", "O token contém espaços ou caracteres inválidos. Copie novamente do GitHub.");
-            return;
-          }
-          const devName = (($("gistDeviceInput") ? $("gistDeviceInput").value : "").trim() || cfg.deviceName || detectarNomeAparelho()).slice(0, 40);
-          const rawId = ($("gistIdInput") ? $("gistIdInput").value : "").trim();
-          const gistId = rawId ? limparGistId(rawId) : (gistEditMode && !rawTok ? cfg.gistId : "");
-          const auto = $("gistAutoToggle") ? $("gistAutoToggle").checked : true;
-
-          const changedGist = gistId !== cfg.gistId;
-          const nextCfg = {
-            ...cfg,
-            token,
-            gistId,
-            deviceName: devName,
-            auto,
-            ...(changedGist ? { lastSyncedId: null, lastSyncedAt: null } : {})
-          };
-          salvarCfgGist(nextCfg);
-          if ($("gistTokenInput")) { $("gistTokenInput").value = ""; $("gistTokenInput").type = "password"; }
-          if (toggleBtn) toggleBtn.textContent = "Mostrar";
-          gistEditMode = false;
-          gistPendingConflict = null;
-          gistUiState = "busy";
+          const provider = new mods.auth.GoogleAuthProvider();
+          provider.setCustomParameters({ prompt: "select_account" });
+          setAlertaGist("", "");
+          gistUiMsg = "Abrindo o login Google…";
           atualizarUISyncGist();
-          // Preserve a configuração mesmo se o primeiro pedido falhar (ex.: timeout).
-          // Antes, o estado anterior `cfg` era usado para apagar o token recém-salvo
-          // quando uma conexão inicial dava erro, obrigando a pessoa a colá-lo de novo.
-          await sincronizarGist({ reason: "connect", silent: false });
-        });
-      }
-
-      if ($("btnGistEditCfg")) {
-        $("btnGistEditCfg").addEventListener("click", () => {
-          const cfg = lerCfgGist();
-          gistEditMode = !gistEditMode;
-          if (gistEditMode) {
-            if ($("gistDeviceInput")) $("gistDeviceInput").value = cfg.deviceName || "";
-            if ($("gistIdInput")) $("gistIdInput").value = cfg.gistId || "";
-            if ($("gistTokenInput")) $("gistTokenInput").placeholder = "Deixe vazio para manter o token atual";
-          }
+          // Redirect é o fluxo recomendado para navegadores móveis.
+          await mods.auth.signInWithRedirect(auth, provider);
+        } catch (err) {
+          gistUiState = "err";
+          gistSyncError = gistUiMsg = traduzirErroFirebase(err);
           atualizarUISyncGist();
-        });
-      }
+          setAlertaGist("err", gistUiMsg);
+        }
+      });
 
-      if ($("btnGistCancelEdit")) {
-        $("btnGistCancelEdit").addEventListener("click", () => {
-          gistEditMode = false;
-          if ($("gistTokenInput")) $("gistTokenInput").value = "";
-          atualizarUISyncGist();
-        });
-      }
-
+      if ($("btnGistEditCfg")) $("btnGistEditCfg").addEventListener("click", () => {
+        const cfg = lerCfgGist();
+        gistEditMode = !gistEditMode;
+        if (gistEditMode && $("gistDeviceInput")) $("gistDeviceInput").value = cfg.deviceName || detectarNomeAparelho();
+        atualizarUISyncGist();
+      });
+      if ($("btnGistCancelEdit")) $("btnGistCancelEdit").addEventListener("click", () => {
+        gistEditMode = false;
+        atualizarUISyncGist();
+      });
       if ($("btnGistSyncNow")) $("btnGistSyncNow").addEventListener("click", () => sincronizarGist({ reason: "manual", silent: false }));
 
-      if ($("btnGistPushForce")) {
-        $("btnGistPushForce").addEventListener("click", async () => {
-          const ok = await showConfirm({
-            title: "Sobrescrever dados na nuvem?",
-            message: "Isso substituirá o conteúdo atual do seu Gist secreto pelo progresso deste aparelho.",
-            confirmLabel: "Enviar p/ Nuvem",
-            danger: true
-          });
-          if (ok) sincronizarGist({ reason: "manual", silent: false, forcePush: true });
+      if ($("btnGistPushForce")) $("btnGistPushForce").addEventListener("click", async () => {
+        const ok = await showConfirm({
+          title: "Enviar este aparelho para o Firebase?",
+          message: "O backup do Firestore será substituído pelos dados locais deste aparelho. O app só fará isso após sua confirmação.",
+          confirmLabel: "Enviar para Firebase",
+          danger: true
         });
-      }
-
-      if ($("btnGistPullForce")) {
-        $("btnGistPullForce").addEventListener("click", async () => {
-          const ok = await showConfirm({
-            title: "Substituir dados deste aparelho?",
-            message: "Isso substituirá seu progresso local pelo que está salvo no seu Gist secreto do GitHub.",
-            confirmLabel: "Puxar da Nuvem",
-            danger: true
-          });
-          if (ok) sincronizarGist({ reason: "manual", silent: false, forcePull: true });
+        if (ok) sincronizarGist({ reason: "manual", silent: false, forcePush: true });
+      });
+      if ($("btnGistPullForce")) $("btnGistPullForce").addEventListener("click", async () => {
+        const ok = await showConfirm({
+          title: "Substituir os dados deste aparelho?",
+          message: "O progresso local será substituído pelo backup atual do Firebase.",
+          confirmLabel: "Usar Firebase",
+          danger: true
         });
-      }
-
-      if ($("btnGistCopyId")) {
-        $("btnGistCopyId").addEventListener("click", async () => {
-          const id = lerCfgGist().gistId;
-          if (!id) return;
-          try {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              await navigator.clipboard.writeText(id);
-              showToast({ type: "ok", kicker: "COPIADO", title: "ID do Gist copiado." });
-            } else {
-              setAlertaGist("ok", `ID do Gist: ${id}`);
-            }
-          } catch (_) {
-            setAlertaGist("ok", `ID do Gist: ${id}`);
-          }
-        });
-      }
-
-      if ($("btnGistDisconnect")) {
-        $("btnGistDisconnect").addEventListener("click", async () => {
-          const ok = await showConfirm({
-            title: "Desconectar sincronização?",
-            message: "Remove o token deste navegador. Seu progresso local (IndexedDB) e o Gist secreto no GitHub permanecem intactos.",
-            confirmLabel: "Desconectar",
-            danger: true
-          });
-          if (!ok) return;
-          if (gistDebounceTimer) { clearTimeout(gistDebounceTimer); gistDebounceTimer = null; }
-          safeStorage.remove(GIST_CFG_KEY);
-          gistPendingConflict = null;
-          gistEditMode = false;
-          gistUiState = "idle";
-          gistUiMsg = "";
-          if ($("gistTokenInput")) { $("gistTokenInput").value = ""; $("gistTokenInput").placeholder = "github_pat_... ou ghp_..."; }
-          if ($("gistIdInput")) $("gistIdInput").value = "";
-          setAlertaGist("", "");
-          atualizarUISyncGist();
-          showToast({ type: "info", kicker: "NUVEM", title: "Sincronização desconectada neste aparelho." });
-        });
-      }
-
+        if (ok) sincronizarGist({ reason: "manual", silent: false, forcePull: true });
+      });
       if ($("btnGistResolveRemote")) $("btnGistResolveRemote").addEventListener("click", () => sincronizarGist({ reason: "resolve", silent: false, forcePull: true }));
       if ($("btnGistResolveLocal")) $("btnGistResolveLocal").addEventListener("click", () => sincronizarGist({ reason: "resolve", silent: false, forcePush: true }));
       if ($("btnGistResolveBackup")) $("btnGistResolveBackup").addEventListener("click", () => { if ($("btnExportarBackup")) $("btnExportarBackup").click(); });
 
+      if ($("btnGistDisconnect")) $("btnGistDisconnect").addEventListener("click", async () => {
+        const ok = await showConfirm({
+          title: "Sair do Firebase neste aparelho?",
+          message: "Isso encerra a sessão Google neste navegador. Seu progresso local e o backup do Firestore permanecem intactos.",
+          confirmLabel: "Sair",
+          danger: true
+        });
+        if (!ok) return;
+        if (gistDebounceTimer) { clearTimeout(gistDebounceTimer); gistDebounceTimer = null; }
+        try {
+          const mods = await carregarFirebaseSdk();
+          await mods.auth.signOut(firebaseAuthInstance);
+        } catch (err) { setAlertaGist("err", traduzirErroFirebase(err)); }
+      });
+
       window.addEventListener("online", () => {
-        const cfg = lerCfgGist();
         atualizarUISyncGist();
-        if (cfg.token && cfg.auto !== false && cfg.localDirty && !gistPendingConflict) agendarSyncGist(1500);
+        const cfg = lerCfgGist();
+        if (firebaseUser && cfg.auto !== false && !gistPendingConflict) agendarSyncGist(1200);
       });
       window.addEventListener("offline", () => atualizarUISyncGist());
       document.addEventListener("visibilitychange", () => {
         const cfg = lerCfgGist();
-        if (!cfg.token || cfg.auto === false || gistPendingConflict || navigator.onLine === false) return;
+        if (!firebaseUser || cfg.auto === false || gistPendingConflict || navigator.onLine === false) return;
         if (document.visibilityState === "hidden") {
           if (cfg.localDirty && !gistSyncInFlight) sincronizarGist({ reason: "auto", silent: true });
-        } else if (document.visibilityState === "visible") {
-          if (Date.now() - gistLastCheckMs > 60000) sincronizarGist({ reason: "focus", silent: true });
+        } else if (document.visibilityState === "visible" && Date.now() - gistLastCheckMs > 60000) {
+          sincronizarGist({ reason: "focus", silent: true });
         }
       });
     }
 
     function inicializarSyncGist() {
-      gistSyncReady = true;
       atualizarUISyncGist();
-      const cfg = lerCfgGist();
-      if (!cfg.token || cfg.auto === false || navigator.onLine === false) return;
-      // Não espere o acervo completo de questões: isso atrasava a nuvem sem
-      // necessidade; o backup local já é preparado pelo IndexedDB.
-      Promise.resolve().then(() => {
-        const latest = lerCfgGist();
-        if (latest.token && latest.auto !== false && navigator.onLine !== false) {
-          return sincronizarGist({ reason: "boot", silent: true });
+      if (navigator.onLine === false) {
+        gistUiState = "offline";
+        gistUiMsg = "Sem conexão; o progresso continua salvo localmente. Entre no Google quando voltar à rede.";
+        atualizarUISyncGist();
+        return;
+      }
+      carregarFirebaseSdk().then(async mods => {
+        try { await mods.auth.getRedirectResult(firebaseAuthInstance); }
+        catch (err) {
+          gistUiState = "err";
+          gistSyncError = gistUiMsg = traduzirErroFirebase(err);
+          setAlertaGist("err", gistUiMsg);
         }
+        if (firebaseAuthUnsubscribe) return;
+        firebaseAuthUnsubscribe = mods.auth.onAuthStateChanged(firebaseAuthInstance, user => {
+          firebaseUser = user || null;
+          firebaseAuthInitialized = true;
+          gistSyncReady = true;
+          if (!firebaseUser) {
+            gistPendingConflict = null;
+            if (gistUiState !== "err") { gistUiState = "idle"; gistUiMsg = ""; }
+            atualizarUISyncGist();
+            return;
+          }
+          gistUiState = "busy";
+          gistUiMsg = "Conta Google conectada. Verificando o Firestore…";
+          atualizarUISyncGist();
+          const cfg = lerCfgGist();
+          if (cfg.auto !== false) setTimeout(() => {
+            if (firebaseUser && !gistSyncInFlight && navigator.onLine !== false) sincronizarGist({ reason: "boot", silent: true });
+          }, 500);
+        }, err => {
+          gistUiState = "err";
+          gistSyncError = gistUiMsg = traduzirErroFirebase(err);
+          atualizarUISyncGist();
+          setAlertaGist("err", gistUiMsg);
+        });
+      }).catch(err => {
+        gistSyncReady = false;
+        gistUiState = navigator.onLine === false ? "offline" : "err";
+        gistSyncError = gistUiMsg = traduzirErroFirebase(err);
+        atualizarUISyncGist();
+        if (navigator.onLine !== false) setAlertaGist("err", gistUiMsg);
       });
     }
 

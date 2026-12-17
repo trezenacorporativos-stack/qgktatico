@@ -2,7 +2,7 @@
   "id": "./",
   "name": "QGK Tático — Preparação Policial",
   "short_name": "QGK Tático",
-  "description": "Plataforma offline-first de preparação policial: 17.000 questões, 600 flashcards SM-2, 165 simulados, 17 apostilas aprofundadas (PM-SP & GCM Campinas), sincronização em nuvem via GitHub Gist secreto, Missão Diária, Sprint de Memorização, Estúdio de Redação & Discursivas, 65 videoaulas e 120 brevês.",
+  "description": "Plataforma offline-first de preparação policial, com sincronização segura entre aparelhos via Firebase Firestore e login Google.",
   "lang": "pt-BR",
   "dir": "ltr",
   "start_url": "./",

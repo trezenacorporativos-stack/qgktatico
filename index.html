@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
   <meta name="theme-color" content="#0D1017" />
-  <meta name="description" content="QGK Tático — Plataforma offline-first de preparação policial: 17.000 questões, 600 flashcards SM-2, 165 simulados, 17 apostilas aprofundadas (PM-SP & GCM Campinas), sincronização em nuvem via GitHub Gist, Missão Diária, Sprint de Memorização, Estúdio de Redação & Discursivas, 65 videoaulas e 120 brevês." />
+  <meta name="description" content="QGK Tático — Plataforma offline-first de preparação policial com sincronização segura entre aparelhos via Firebase Firestore e login Google." />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -17,7 +17,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <script>window.__QGK_PWA_BUNDLE__ = true;</script>
   <script>
-    window.__QGK_VERSION__ = "4.6.0";
+    window.__QGK_VERSION__ = "4.7.0";
     window.__qgkShowBootError = function(title, detail) {
       try {
         var prev = document.getElementById("qgkBootError");
@@ -31,10 +31,10 @@
         h.textContent = title || "Falha ao iniciar o QGK Tático";
         var p = document.createElement("p");
         p.style.cssText = "font-size:13px;line-height:1.5;color:#D1D5DB;margin:0 0 12px;";
-        p.textContent = "Seu progresso salvo no IndexedDB não será apagado ao limpar o cache. Se estiver no Netlify, verifique se enviou o qgk-tatico-pwa.zip completo (sem apagar arquivos da pasta).";
+        p.textContent = "Seu progresso salvo no IndexedDB não será apagado ao limpar o cache. Publique todos os arquivos do pacote qgk-tatico-pwa-firebase-sync.zip juntos, sem apagar os arquivos existentes da pasta do app.";
         var pre = document.createElement("pre");
         pre.style.cssText = "font-size:11px;white-space:pre-wrap;word-break:break-word;background:#090B10;padding:10px;border-radius:8px;border:1px solid #262C3A;margin:0 0 14px;color:#FCA5A5;";
-        pre.textContent = String(detail || "Erro desconhecido (v4.6.0)");
+        pre.textContent = String(detail || "Erro desconhecido (v4.7.0)");
         var btn = document.createElement("button");
         btn.id = "btnQgkRecover";
         btn.type = "button";
@@ -64,13 +64,13 @@
       if (msg.indexOf("ResizeObserver loop") !== -1) return;
       if (msg === "Script error." && window.__QGK_APP_BOOTED__) return;
       if (!window.__QGK_APP_BOOTED__) {
-        window.__qgkShowBootError("Erro ao carregar o QGK Tático (v4.6.0)", msg || "Falha de script ao iniciar.");
+        window.__qgkShowBootError("Erro ao carregar o QGK Tático (v4.7.0)", msg || "Falha de script ao iniciar.");
       }
     });
     window.addEventListener("unhandledrejection", function(ev) {
       if (!window.__QGK_APP_BOOTED__) {
         var r = ev && ev.reason;
-        window.__qgkShowBootError("Erro na inicialização (v4.6.0)", (r && r.message) ? r.message : String(r || "Promise rejeitada"));
+        window.__qgkShowBootError("Erro na inicialização (v4.7.0)", (r && r.message) ? r.message : String(r || "Promise rejeitada"));
       }
     });
   </script>
@@ -81,7 +81,7 @@
     <div style="position:fixed;inset:0;z-index:99999;background:#090B10;color:#F3F4F6;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;text-align:center;">
       <div style="max-width:440px;background:#141821;border:1px solid #DC2626;border-radius:14px;padding:24px;">
         <h2 style="margin:0 0 10px;color:#F87171;font-size:18px;">JavaScript está desativado</h2>
-        <p style="margin:0;font-size:14px;line-height:1.55;color:#D1D5DB;">Os botões do QGK Tático precisam de JavaScript para funcionar. No Android, não use o "Visualizador de HTML" nativo — abra no <strong>Google Chrome</strong> ou publique o arquivo <strong>qgk-tatico-pwa.zip</strong> completo no Netlify.</p>
+        <p style="margin:0;font-size:14px;line-height:1.55;color:#D1D5DB;">Os botões do QGK Tático precisam de JavaScript para funcionar. No Android, não use o "Visualizador de HTML" nativo — abra no <strong>Google Chrome</strong> ou use o site publicado no GitHub Pages.</p>
       </div>
     </div>
   </noscript>
@@ -195,7 +195,7 @@
           <span class="dot"></span>
           <span class="mono" id="storageStatusText">INDEXEDDB OFFLINE</span>
         </div>
-        <button type="button" class="pill pill-cloud" id="cloudSyncPill" title="Sincronização em nuvem (GitHub Gist secreto) · clique para configurar">
+        <button type="button" class="pill pill-cloud" id="cloudSyncPill" title="Sincronização segura em nuvem com Firebase · clique para configurar">
           <span class="dot" aria-hidden="true"></span>
           <span class="mono" id="cloudSyncText">NUVEM</span>
         </button>
@@ -231,7 +231,7 @@
       <section class="section active" id="tab-painel">
         <div class="page-header">
           <div>
-            <div class="page-kicker">// QGK TÁTICO v4.6.0 · COMANDO CENTRAL</div>
+            <div class="page-kicker">// QGK TÁTICO v4.7.0 · COMANDO CENTRAL</div>
             <h1 class="page-title">PAINEL TÁTICO</h1>
             <p class="page-sub">Telemetria operacional em tempo real, aproveitamento por disciplina e missões diárias.</p>
           </div>
@@ -1567,11 +1567,11 @@
 
         <div class="card gist-card" id="gistSyncCard" style="margin-bottom:18px;">
           <div class="card-head">
-            <h2 class="card-title">Sincronização em Nuvem (GitHub Gist Secreto)</h2>
+            <h2 class="card-title">Sincronização em Nuvem (Firebase Firestore)</h2>
             <span class="tag mono" id="gistSyncBadge">DESCONECTADO</span>
           </div>
           <p class="secondary" style="font-size:12.5px; margin-bottom:12px;">
-            Sincronize automaticamente seu progresso entre <strong>celular e PC</strong> usando um <strong>Gist secreto</strong> gratuito na sua conta do GitHub (XP, questões respondidas/importadas, flashcards SM-2, simulados, cronograma, Missão Diária, Sprint, redações e anotações; PDFs locais ficam apenas no aparelho). O app continua <strong>100% offline-first</strong> no IndexedDB, e seu token fica salvo <strong>somente neste navegador</strong> — nunca no arquivo HTML nem no backup.
+            Sincronize seu progresso entre <strong>celular e PC</strong> usando a mesma <strong>conta Google</strong> no Firebase (XP, questões respondidas/importadas, flashcards SM-2, simulados, cronograma, Missão Diária, Sprint, redações e anotações; PDFs locais ficam apenas no aparelho). O app continua <strong>offline-first</strong> no IndexedDB. O Gist antigo não é apagado nem alterado.
           </p>
 
           <div id="gistSyncConnected" hidden>
@@ -1585,11 +1585,9 @@
                 <div class="gist-meta-v" id="gistDeviceLabel">—</div>
               </div>
               <div class="gist-meta-item">
-                <div class="gist-meta-k">Gist ID (secreto)</div>
+                <div class="gist-meta-k">Conta Google</div>
                 <div class="gist-meta-v">
                   <code class="mono" id="gistIdDisplay" style="font-size:11.5px;">—</code>
-                  <button class="btn btn-xs" type="button" id="btnGistCopyId">Copiar</button>
-                  <a class="btn btn-xs" id="gistOpenLink" href="https://gist.github.com/" target="_blank" rel="noopener noreferrer">Abrir</a>
                 </div>
               </div>
               <div class="gist-meta-item">
@@ -1607,30 +1605,19 @@
               <button class="btn btn-green" type="button" id="btnGistSyncNow">Sincronizar Agora</button>
               <button class="btn btn-sm" type="button" id="btnGistPushForce">Enviar p/ Nuvem</button>
               <button class="btn btn-sm" type="button" id="btnGistPullForce">Puxar da Nuvem</button>
-              <button class="btn btn-sm" type="button" id="btnGistEditCfg">Editar Token / Nome</button>
-              <button class="btn btn-sm btn-danger-outline" type="button" id="btnGistDisconnect">Desconectar</button>
+              <button class="btn btn-sm" type="button" id="btnGistEditCfg">Editar nome do aparelho</button>
+              <button class="btn btn-sm btn-danger-outline" type="button" id="btnGistDisconnect">Sair da conta Google</button>
             </div>
           </div>
 
           <div id="gistSyncSetup">
-            <div class="grid-2" style="gap:12px; margin-bottom:10px;">
-              <div class="gist-field">
-                <label for="gistTokenInput">Token do GitHub (permissão <code>Gists</code>)</label>
-                <div class="gist-input-row">
-                  <input type="password" id="gistTokenInput" placeholder="github_pat_... ou ghp_..." autocomplete="off" spellcheck="false" />
-                  <button class="btn btn-sm" type="button" id="btnGistToggleToken">Mostrar</button>
-                </div>
-              </div>
-              <div class="gist-field">
-                <label for="gistDeviceInput">Nome deste aparelho (opcional)</label>
-                <input type="text" id="gistDeviceInput" placeholder="Ex.: Celular Android ou PC Casa" maxlength="40" autocomplete="off" />
-              </div>
-            </div>
-
             <div class="gist-field" style="margin-bottom:10px;">
-              <label for="gistIdInput">ID do Gist (opcional — deixe em branco para detectar ou criar automaticamente)</label>
-              <input type="text" id="gistIdInput" placeholder="Automático (ou cole o ID/URL do Gist já criado no outro aparelho)" autocomplete="off" spellcheck="false" />
+              <label for="gistDeviceInput">Nome deste aparelho (opcional)</label>
+              <input type="text" id="gistDeviceInput" placeholder="Ex.: Celular Android ou PC Casa" maxlength="40" autocomplete="off" />
             </div>
+            <p class="secondary" style="font-size:12px; margin-bottom:10px;">
+              Toque no botão abaixo e entre com a mesma conta Google usada no outro aparelho. Nenhuma senha ou token do GitHub é solicitado.
+            </p>
 
             <label class="gist-check">
               <input type="checkbox" id="gistAutoToggle" checked />
@@ -1638,7 +1625,7 @@
             </label>
 
             <div class="gist-actions">
-              <button class="btn btn-red" type="button" id="btnGistConnect">Conectar &amp; Sincronizar</button>
+              <button class="btn btn-red" type="button" id="btnGistConnect">Entrar com Google &amp; Sincronizar</button>
               <button class="btn btn-sm" type="button" id="btnGistCancelEdit" hidden>Cancelar edição</button>
             </div>
           </div>
@@ -1654,7 +1641,7 @@
               <div class="gist-conflict-side" id="gistConfRemote"></div>
             </div>
             <div class="gist-actions">
-              <button class="btn btn-green btn-sm" type="button" id="btnGistResolveRemote">Usar dados da Nuvem</button>
+              <button class="btn btn-green btn-sm" type="button" id="btnGistResolveRemote">Usar dados do Firebase</button>
               <button class="btn btn-red btn-sm" type="button" id="btnGistResolveLocal">Enviar dados deste aparelho</button>
               <button class="btn btn-sm" type="button" id="btnGistResolveBackup">Baixar backup local antes</button>
             </div>
@@ -1663,13 +1650,13 @@
           <div class="inline-alert" id="gistSyncAlert"></div>
 
           <details class="gist-help">
-            <summary>Como gerar o token do GitHub (1 minuto · 100% gratuito)</summary>
-            <ol>
-              <li>No <strong>GitHub</strong>, abra sua foto → <strong>Settings</strong> → <strong>Developer settings</strong> → <strong>Personal access tokens</strong>.</li>
-              <li><strong>Opção recomendada (Fine-grained tokens):</strong> clique em <em>Generate new token</em>, dê um nome (ex.: <code>QGK Sync</code>), escolha a validade, deixe <em>Repository access</em> em <strong>None</strong> e em <em>Permissions → Account permissions</em> mude <strong>Gists</strong> para <strong>Read and write</strong>.</li>
-              <li><strong>Opção sem expiração (Tokens classic):</strong> clique em <em>Generate new token (classic)</em>, marque <strong>apenas</strong> a caixinha <strong><code>gist</code></strong> e gere.</li>
-              <li>Copie o token e cole acima (1 vez no celular e 1 vez no PC — o app localiza o mesmo Gist automaticamente). <strong>Nunca</strong> compartilhe esse token nem publique ele em repositórios.</li>
-            </ol>
+            <summary>Como funciona a nuvem Firebase</summary>
+            <ul>
+              <li>Entre com a mesma conta Google no celular e no computador.</li>
+              <li>O progresso local continua salvo no IndexedDB. O Firestore guarda uma cópia por conta Google.</li>
+              <li>Se as versões forem diferentes, o app pede sua escolha antes de substituir qualquer cópia.</li>
+              <li>O Gist antigo continua intacto como backup; PDFs permanecem somente no aparelho.</li>
+            </ul>
           </details>
         </div>
 
@@ -1766,7 +1753,7 @@
               <button class="btn btn-sm btn-gold" id="btnInstallPwaCard" style="display:none;">Instalar Aplicativo</button>
               <button class="btn btn-sm" id="btnPwaHelp">Como instalar no celular / PC</button>
             </div>
-            <div class="muted mono" style="font-size:11px; margin-top:10px;" id="pwaSwMeta">v4.6.0 · Service Worker: verificando...</div>
+            <div class="muted mono" style="font-size:11px; margin-top:10px;" id="pwaSwMeta">v4.7.0 · Service Worker: verificando...</div>
           </div>
 
           <div class="card">
@@ -1840,13 +1827,14 @@
     <button class="btn btn-xs btn-ghost" id="btnDismissPwa" aria-label="Fechar aviso">✕</button>
   </div>
 
-  <script src="./data-core.js?v=4.6.0" onerror="window.__qgkShowBootError('Arquivo data-core.js ausente (v4.6.0)', 'Envie o pacote qgk-tatico-pwa.zip inteiro (não apenas o index.html).')"></script>
-  <script src="./app.js?v=4.6.3" onerror="window.__qgkShowBootError('Arquivo app.js ausente (v4.6.0)', 'Envie o pacote qgk-tatico-pwa.zip inteiro (não apenas o index.html).')"></script>
+  <script src="./data-core.js?v=4.6.0" onerror="window.__qgkShowBootError('Arquivo data-core.js ausente (pacote v4.7.0)', 'Envie o pacote qgk-tatico-pwa-firebase-sync.zip inteiro (não apenas o index.html).')"></script>
+  <script src="./firebase-config.js?v=4.7.0" onerror="window.__qgkShowBootError('Arquivo firebase-config.js ausente', 'O arquivo de configuração Firebase precisa estar na pasta do site.')"></script>
+  <script src="./app.js?v=4.7.0" onerror="window.__qgkShowBootError('Arquivo app.js ausente (v4.7.0)', 'Envie o pacote qgk-tatico-pwa-firebase-sync.zip inteiro (não apenas o index.html).')"></script>
   <script>
     setTimeout(function() {
       if (!window.__QGK_APP_BOOTED__ && !document.getElementById("qgkBootError")) {
         var faltando = !window.__QGK_DATA_LOADED__ ? "data-core.js" : "app.js";
-        window.__qgkShowBootError("Módulo não carregado: " + faltando + " (v4.6.0)", "Os arquivos do PWA não foram carregados completamente. Se você subiu apenas o index.html no Netlify, envie o qgk-tatico-pwa.zip completo (ou renomeie o arquivo único qgk-tatico.html para index.html).");
+        window.__qgkShowBootError("Módulo não carregado: " + faltando + " (v4.7.0)", "Os arquivos do PWA não foram carregados completamente. Se você subiu apenas o index.html, envie o pacote qgk-tatico-pwa-firebase-sync.zip completo (ou renomeie o arquivo único qgk-tatico.html para index.html).");
       }
     }, 400);
   </script>
