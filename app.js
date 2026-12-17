@@ -96,7 +96,7 @@
     let archiveFailed = false;
     let archiveLoadPromise = null;
     let coreCatalog = [];
-    const QGK_APP_VER = "4.7.1";
+    const QGK_APP_VER = "4.7.2";
     const QGK_BUILD_VER = "4.6.0";
     let dbUpgradedFromV1 = false;
     const memDB = {
@@ -8978,15 +8978,20 @@
     }
 
     /* =========================================================================
-       v4.7.1 — SINCRONIZAÇÃO FIREBASE FIRESTORE · LOGIN POPUP (GOOGLE AUTH · OFFLINE-FIRST)
-       O progresso continua no IndexedDB; o Firestore guarda somente snapshots
-       autenticados por usuário. O Gist existente não é apagado nem alterado.
+       v4.7.2 — FIREBASE FIRESTORE · LOGIN POPUP · BACKUPS GRANDES EM BLOCOS
+       O progresso continua no IndexedDB; o Firestore guarda snapshots do usuário.
+       Catálogos de questões grandes são separados e reutilizados por hash; o Gist
+       existente não é apagado, lido nem alterado.
        ========================================================================= */
     const FIREBASE_SYNC_CFG_KEY = "qgk_tatico_firebase_sync_v1";
     const FIREBASE_SYNC_COLLECTION = "qgkSync";
     const FIREBASE_SYNC_DOCUMENT = "current";
     const FIREBASE_SDK_VERSION = "13.2.0";
     const FIREBASE_MAX_DOC_BYTES = 800000; // margem de segurança abaixo do limite de 1 MiB do Firestore
+    const FIREBASE_CHUNK_RAW_BYTES = 450000; // Base64 resultante fica abaixo de ~600 KB por documento
+    const FIREBASE_CHUNK_DATA_MAX_BYTES = 700000;
+    const FIREBASE_MAX_CHUNKS = 500;
+    const FIREBASE_CHUNK_FORMAT = "qgk-chunked-v1";
 
     let firebaseModulesPromise = null;
     let firebaseModules = null;
@@ -9075,6 +9080,9 @@
 
     function resumirPayloadSync(p) {
       if (!p || typeof p !== "object") return { xp: 0, qResp: 0, qCustom: 0, red: 0, spr: 0, fcRev: 0, seg: 0, sims: 0, notas: 0, score: 0 };
+      if (p._syncSummary && typeof p._syncSummary === "object") {
+        return { xp: 0, qResp: 0, qCustom: 0, red: 0, spr: 0, fcRev: 0, seg: 0, sims: 0, notas: 0, score: 0, ...p._syncSummary };
+      }
       const xp = Number(p.estado && p.estado.xp) || 0;
       const seg = Number(p.estado && p.estado.segundosEstudo) || 0;
       const sims = (p.estado && p.estado.simuladosProgresso && typeof p.estado.simuladosProgresso === "object")
@@ -9229,14 +9237,14 @@
           const rEl = $("gistConfRemote");
           if (lEl) {
             lEl.innerHTML = `<strong>Este aparelho (${esc(cfg.deviceName)})</strong><br>` +
-              `XP: <strong>${sl.xp.toLocaleString("pt-BR")}</strong> · Questões: <strong>${sl.qResp}</strong> · Flashcards rev.: <strong>${sl.fcRev}</strong><br>` +
-              `Redações: <strong>${sl.red}</strong> · Sprints: <strong>${sl.spr}</strong> · Tempo: <strong>${Math.floor(sl.seg / 60)} min</strong><br>` +
+              `XP: <strong>${sl.xp.toLocaleString("pt-BR")}</strong> · Respondidas: <strong>${sl.qResp}</strong> · Importadas: <strong>${sl.qCustom}</strong><br>` +
+              `Flashcards rev.: <strong>${sl.fcRev}</strong> · Redações: <strong>${sl.red}</strong> · Sprints: <strong>${sl.spr}</strong> · Tempo: <strong>${Math.floor(sl.seg / 60)} min</strong><br>` +
               `Alterado em: <span class="mono">${esc(formatarDataHoraBr(cfg.localUpdatedAt))}</span>`;
           }
           if (rEl) {
             rEl.innerHTML = `<strong>${remoteExists ? `Firebase (${esc(rMeta.deviceName || "Outro aparelho")})` : "Firebase (sem backup)"}</strong><br>` +
-              `XP: <strong>${sr.xp.toLocaleString("pt-BR")}</strong> · Questões: <strong>${sr.qResp}</strong> · Flashcards rev.: <strong>${sr.fcRev}</strong><br>` +
-              `Redações: <strong>${sr.red}</strong> · Sprints: <strong>${sr.spr}</strong> · Tempo: <strong>${Math.floor(sr.seg / 60)} min</strong><br>` +
+              `XP: <strong>${sr.xp.toLocaleString("pt-BR")}</strong> · Respondidas: <strong>${sr.qResp}</strong> · Importadas: <strong>${sr.qCustom}</strong><br>` +
+              `Flashcards rev.: <strong>${sr.fcRev}</strong> · Redações: <strong>${sr.red}</strong> · Sprints: <strong>${sr.spr}</strong> · Tempo: <strong>${Math.floor(sr.seg / 60)} min</strong><br>` +
               `Salvo em: <span class="mono">${esc(formatarDataHoraBr(rMeta.updatedAt))}</span>`;
           }
           const remoteChoice = $("btnGistResolveRemote");
@@ -9263,6 +9271,11 @@
     }
 
 async function montarPayloadBackupAsync() {
+      // Aguarda a indexação do acervo seed para não classificar questões locais
+      // antigas como conteúdo personalizado só porque o carregamento está em andamento.
+      if (archiveLoading && archiveLoadPromise) {
+        try { await archiveLoadPromise; } catch (_) {}
+      }
       const payload = montarPayloadBackup();
       // Preserva deltas _seedRef de questões do acervo que ainda não tenham sido expandidas na memória
       if (!archiveLoaded) {
@@ -9396,22 +9409,173 @@ async function carregarFirebaseSdk() {
       return firebaseModules.firestore.doc(firebaseDbInstance, "users", uid, FIREBASE_SYNC_COLLECTION, FIREBASE_SYNC_DOCUMENT);
     }
 
-    function aguardarFirebase(promise, etapa) {
+    function aguardarFirebase(promise, etapa, timeoutMs = 12000) {
       let timer = null;
       const prazo = new Promise((_, reject) => {
         timer = setTimeout(() => {
-          const err = new Error(`O Firebase demorou mais de 12 segundos para ${etapa}. A gravação pode ter sido concluída; consulte a nuvem novamente antes de escolher uma cópia.`);
+          const segundos = Math.ceil(timeoutMs / 1000);
+          const err = new Error(`O Firebase demorou mais de ${segundos} segundos para ${etapa}. A gravação pode ter sido concluída; consulte a nuvem novamente antes de escolher uma cópia.`);
           err.isTimeout = true;
           reject(err);
-        }, 12000);
+        }, timeoutMs);
       });
       return Promise.race([promise, prazo]).finally(() => { if (timer) clearTimeout(timer); });
+    }
+
+    function firebaseChunkDocRef(tipo, id, indice, uid = firebaseUser && firebaseUser.uid) {
+      if (!uid || !firebaseModules || !firebaseDbInstance) throw new Error("Entre com Google antes de acessar os blocos do Firestore.");
+      const prefixo = tipo === "catalogo" ? `cat_${id}` : `snap_${id}`;
+      const docId = `${prefixo}_${String(indice).padStart(6, "0")}`;
+      return firebaseModules.firestore.doc(firebaseDbInstance, "users", uid, FIREBASE_SYNC_COLLECTION, docId);
+    }
+
+    function bytesParaBase64(bytes) {
+      let binario = "";
+      const passo = 16384;
+      for (let i = 0; i < bytes.length; i += passo) {
+        binario += String.fromCharCode(...bytes.subarray(i, Math.min(i + passo, bytes.length)));
+      }
+      return btoa(binario);
+    }
+
+    function base64ParaBytes(texto) {
+      const binario = atob(texto);
+      const bytes = new Uint8Array(binario.length);
+      for (let i = 0; i < binario.length; i++) bytes[i] = binario.charCodeAt(i);
+      return bytes;
+    }
+
+    function concatenarBytes(partes) {
+      const total = partes.reduce((n, p) => n + p.length, 0);
+      const saida = new Uint8Array(total);
+      let offset = 0;
+      for (const p of partes) { saida.set(p, offset); offset += p.length; }
+      return saida;
+    }
+
+    async function prepararChunksTexto(texto) {
+      const encoder = new TextEncoder();
+      const bruto = encoder.encode(texto);
+      let armazenar = bruto;
+      let encoding = "base64";
+      if (typeof CompressionStream !== "undefined" && typeof Blob !== "undefined" && typeof Response !== "undefined") {
+        try {
+          const stream = new Blob([bruto]).stream().pipeThrough(new CompressionStream("gzip"));
+          const zip = new Uint8Array(await new Response(stream).arrayBuffer());
+          if (zip.length < bruto.length) { armazenar = zip; encoding = "gzip+base64"; }
+        } catch (_) { /* fallback lossless para Base64 sem compressão */ }
+      }
+      const partes = [];
+      for (let i = 0; i < armazenar.length; i += FIREBASE_CHUNK_RAW_BYTES) {
+        partes.push(bytesParaBase64(armazenar.subarray(i, Math.min(i + FIREBASE_CHUNK_RAW_BYTES, armazenar.length))));
+      }
+      if (!partes.length) partes.push(bytesParaBase64(new Uint8Array(0)));
+      if (partes.length > FIREBASE_MAX_CHUNKS || partes.some(p => p.length > FIREBASE_CHUNK_DATA_MAX_BYTES)) {
+        const e = new Error(`O backup precisa de mais de ${FIREBASE_MAX_CHUNKS} blocos seguros do Firestore. Nenhuma cópia foi sobrescrita; baixe e guarde o backup JSON local.`);
+        e.code = "qgk/payload-too-large";
+        throw e;
+      }
+      return { partes, encoding, rawBytes: bruto.length, storedBytes: armazenar.length };
+    }
+
+    async function decodificarChunksTexto(partes, encoding) {
+      const bytes = concatenarBytes(partes.map(base64ParaBytes));
+      if (encoding === "gzip+base64") {
+        if (typeof DecompressionStream === "undefined" || typeof Blob === "undefined" || typeof Response === "undefined") {
+          throw new Error("Este navegador não consegue descompactar o backup em blocos. Atualize o Chrome antes de restaurar; nenhuma cópia local foi alterada.");
+        }
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+        return await new Response(stream).text();
+      }
+      if (encoding !== "base64") throw new Error("Formato de blocos do backup desconhecido. Nenhuma cópia foi aplicada.");
+      return new TextDecoder().decode(bytes);
+    }
+
+    async function executarComConcorrencia(lista, limite, func) {
+      let proximo = 0;
+      const trabalhadores = Array.from({ length: Math.min(limite, lista.length) }, async () => {
+        while (proximo < lista.length) {
+          const i = proximo++;
+          await func(lista[i], i);
+        }
+      });
+      await Promise.all(trabalhadores);
+    }
+
+    async function escreverChunksFirebase(tipo, id, preparado) {
+      const uid = firebaseUser && firebaseUser.uid;
+      if (!uid) throw new Error("A sessão Google terminou antes de enviar o backup.");
+      const trabalhos = preparado.partes.map((chunkData, chunkIndex) => ({ chunkData, chunkIndex }));
+      const writeAll = executarComConcorrencia(trabalhos, 8, async item => {
+        const dado = {
+          ownerUid: uid,
+          chunkType: tipo,
+          chunkIndex: item.chunkIndex,
+          chunkCount: preparado.partes.length,
+          encoding: preparado.encoding,
+          chunkData: item.chunkData,
+          rawBytes: preparado.rawBytes,
+          storedBytes: preparado.storedBytes,
+          appVersion: QGK_APP_VER
+        };
+        if (tipo === "catalogo") dado.catalogId = id;
+        else dado.syncId = id;
+        await firebaseModules.firestore.setDoc(firebaseChunkDocRef(tipo, id, item.chunkIndex, uid), dado);
+      });
+      await aguardarFirebase(writeAll, "enviar as partes do backup", 90000);
+    }
+
+    async function carregarChunksFirebase(tipo, id, quantidade, encoding, etapa) {
+      const uid = firebaseUser && firebaseUser.uid;
+      const count = Number(quantidade);
+      if (!uid) throw new Error("A sessão Google terminou antes de ler o backup.");
+      if (!Number.isInteger(count) || count < 1 || count > FIREBASE_MAX_CHUNKS) {
+        throw new Error("O manifesto do backup em blocos é inválido. Nenhuma cópia local foi alterada.");
+      }
+      const refs = Array.from({ length: count }, (_, i) => firebaseChunkDocRef(tipo, id, i, uid));
+      const snaps = new Array(count);
+      const readAll = executarComConcorrencia(refs, 8, async (ref, i) => {
+        snaps[i] = await firebaseModules.firestore.getDocFromServer(ref);
+      });
+      await aguardarFirebase(readAll, etapa || "ler as partes do backup", 90000);
+      const partes = [];
+      for (let i = 0; i < snaps.length; i++) {
+        if (!snaps[i].exists()) throw new Error(`Falta o bloco ${i + 1} de ${count} do backup. Nenhuma cópia local foi alterada.`);
+        const d = snaps[i].data() || {};
+        const idValido = tipo === "catalogo" ? d.catalogId === id : d.syncId === id;
+        if (d.ownerUid !== uid || d.chunkType !== tipo || !idValido || Number(d.chunkIndex) !== i || Number(d.chunkCount) !== count || d.encoding !== encoding || typeof d.chunkData !== "string" || d.chunkData.length > FIREBASE_CHUNK_DATA_MAX_BYTES) {
+          throw new Error(`O bloco ${i + 1} de ${count} não corresponde ao manifesto do backup. Nenhuma cópia local foi alterada.`);
+        }
+        partes.push(d.chunkData);
+      }
+      return await decodificarChunksTexto(partes, encoding);
+    }
+
+    async function garantirCatalogoFirebase(catalogId, preparado) {
+      const uid = firebaseUser && firebaseUser.uid;
+      const refs = Array.from({ length: preparado.partes.length }, (_, i) => firebaseChunkDocRef("catalogo", catalogId, i, uid));
+      const snaps = new Array(refs.length);
+      const readAll = executarComConcorrencia(refs, 8, async (ref, i) => {
+        snaps[i] = await firebaseModules.firestore.getDocFromServer(ref);
+      });
+      await aguardarFirebase(readAll, "verificar o catálogo de questões na nuvem", 90000);
+      const completo = snaps.every((snap, i) => {
+        if (!snap.exists()) return false;
+        const d = snap.data() || {};
+        return d.ownerUid === uid && d.chunkType === "catalogo" && d.catalogId === catalogId
+          && Number(d.chunkIndex) === i && Number(d.chunkCount) === preparado.partes.length
+          && d.encoding === preparado.encoding && typeof d.chunkData === "string"
+          && d.chunkData.length <= FIREBASE_CHUNK_DATA_MAX_BYTES;
+      });
+      if (completo) return false;
+      await escreverChunksFirebase("catalogo", catalogId, preparado);
+      return true;
     }
 
     function traduzirErroFirebase(err) {
       if (!err) return "Falha desconhecida ao sincronizar com o Firebase.";
       const code = String(err.code || "");
-      if (err.code === "qgk/payload-too-large") return "O backup ultrapassa o limite seguro de tamanho do Firestore. Nenhuma cópia foi sobrescrita; use o backup JSON local.";
+      if (err.code === "qgk/payload-too-large") return err.message || "O backup ultrapassa o limite seguro de armazenamento. Nenhuma cópia foi sobrescrita; baixe o backup JSON local.";
       if (err.code === "qgk/remote-changed") return "A cópia do Firebase mudou durante a operação. Consulte novamente antes de escolher qual versão manter.";
       if (code.includes("unauthorized-domain")) return "Este domínio ainda não está autorizado no Firebase Authentication. Autorize o endereço exato do app em Authentication → Settings → Authorized domains.";
       if (code.includes("operation-not-allowed")) return "O login Google ainda não está habilitado em Firebase Authentication → Sign-in method.";
@@ -9425,17 +9589,119 @@ async function carregarFirebaseSdk() {
       return err.message || "Falha ao comunicar com o Firebase.";
     }
 
-    async function lerBackupFirebase() {
+    function canonicalizarJsonFirebase(valor) {
+      if (Array.isArray(valor)) return valor.map(canonicalizarJsonFirebase);
+      if (valor && typeof valor === "object") {
+        const saida = {};
+        Object.keys(valor).sort().forEach(k => { saida[k] = canonicalizarJsonFirebase(valor[k]); });
+        return saida;
+      }
+      return valor;
+    }
+
+    async function hashSha256Firebase(texto) {
+      if (typeof crypto === "undefined" || !crypto.subtle) {
+        throw new Error("Este navegador não oferece SHA-256 para preparar o catálogo. Atualize o Chrome; nenhuma cópia foi sobrescrita.");
+      }
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(texto)));
+      return Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    function compactarQuestoesParaFirebase(envelope) {
+      const catalogo = [];
+      const refs = [];
+      const questoes = Array.isArray(envelope.questoes) ? envelope.questoes : [];
+      for (const q of questoes) {
+        if (!q || !q.id) throw new Error("Há uma questão sem identificador no backup. Nenhuma cópia foi sobrescrita; baixe o JSON local para conferência.");
+        const status = q.status || q.ultimoStatus || "";
+        if (q._seedRef) {
+          if (status && status !== "nao_resolvida") refs.push({ id: q.id, _seedRef: true, status });
+          continue;
+        }
+        const item = { ...q };
+        delete item.status;
+        delete item.ultimoStatus;
+        delete item._search;
+        delete item._isSeed;
+        delete item._tier;
+        delete item._comentada;
+        delete item._customRef;
+        catalogo.push(item);
+        if (status && status !== "nao_resolvida") refs.push({ id: q.id, _customRef: true, status });
+      }
+      catalogo.sort((a, b) => String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
+      return {
+        envelope: { ...envelope, questoes: refs },
+        catalogo,
+        catalogoJson: JSON.stringify(canonicalizarJsonFirebase(catalogo))
+      };
+    }
+
+    async function lerBackupFirebase(opcoes = {}) {
       if (!firebaseUser) throw new Error("Entre com Google antes de sincronizar.");
+      const hydrate = opcoes.hydrate === true;
       const ref = firebaseDocRef();
       const snap = await aguardarFirebase(firebaseModules.firestore.getDocFromServer(ref), "ler o backup na nuvem");
       if (!snap.exists()) return { exists: false, payload: null, meta: null, ref };
       const d = snap.data() || {};
       if (typeof d.payloadJson !== "string" || !d.payloadJson) throw new Error("O documento no Firestore não contém um backup QGK válido.");
+
       let payload;
-      try { payload = JSON.parse(d.payloadJson); }
-      catch (_) { throw new Error("O JSON do backup no Firestore está inválido. Nenhuma cópia foi aplicada."); }
+      if (d.payloadFormat === FIREBASE_CHUNK_FORMAT && !hydrate) {
+        const summary = d.summary && typeof d.summary === "object" ? d.summary : {};
+        payload = {
+          _syncSummary: { ...summary, qCustom: Number(d.customCatalogCount) || Number(summary.qCustom) || 0 },
+          estado: { xp: Number(summary.xp) || 0, segundosEstudo: Number(summary.seg) || 0, simuladosProgresso: {} },
+          questoes: []
+        };
+      } else {
+        let jsonCompleto = d.payloadJson;
+        if (d.payloadFormat === FIREBASE_CHUNK_FORMAT) {
+          jsonCompleto = await carregarChunksFirebase(
+            "snapshot", d.syncId, d.snapshotChunkCount, d.snapshotEncoding,
+            "ler os blocos principais do backup"
+          );
+        }
+        try { payload = JSON.parse(jsonCompleto); }
+        catch (_) { throw new Error("O JSON do backup no Firestore está inválido. Nenhuma cópia foi aplicada."); }
+
+        if (hydrate && d.customCatalogId) {
+          if (!/^[a-f0-9]{64}$/.test(String(d.customCatalogId))) throw new Error("O identificador do catálogo no Firestore é inválido. Nenhuma cópia local foi alterada.");
+          const catalogJson = await carregarChunksFirebase(
+            "catalogo", d.customCatalogId, d.customCatalogChunkCount, d.customCatalogEncoding,
+            "ler o catálogo de questões da nuvem"
+          );
+          if (await hashSha256Firebase(catalogJson) !== d.customCatalogId) {
+            throw new Error("O catálogo de questões baixado não confere com seu hash. Nenhuma cópia local foi alterada.");
+          }
+          let catalogo;
+          try { catalogo = JSON.parse(catalogJson); }
+          catch (_) { throw new Error("O catálogo de questões no Firestore está inválido. Nenhuma cópia local foi alterada."); }
+          if (!Array.isArray(catalogo) || catalogo.length !== Number(d.customCatalogCount)) {
+            throw new Error("A quantidade de questões do catálogo não confere com o manifesto. Nenhuma cópia local foi alterada.");
+          }
+          const statusCustom = new Map();
+          const outrasQuestoes = [];
+          for (const q of (Array.isArray(payload.questoes) ? payload.questoes : [])) {
+            if (q && q._customRef && q.id) statusCustom.set(String(q.id), q.status);
+            else outrasQuestoes.push(q);
+          }
+          const idsCatalogo = new Set(catalogo.map(q => q && q.id ? String(q.id) : ""));
+          for (const id of statusCustom.keys()) {
+            if (!idsCatalogo.has(id)) throw new Error("O backup contém progresso de uma questão ausente no catálogo. Nenhuma cópia local foi alterada.");
+          }
+          const customRestauradas = catalogo.map(q => {
+            const item = { ...q };
+            const status = statusCustom.get(String(q.id));
+            if (status !== undefined) item.status = status;
+            return item;
+          });
+          payload.questoes = outrasQuestoes.concat(customRestauradas);
+        }
+      }
+
       const embedded = payload && payload._syncMeta || {};
+      const summary = d.summary && typeof d.summary === "object" ? d.summary : null;
       return {
         exists: true,
         payload,
@@ -9446,7 +9712,10 @@ async function carregarFirebaseSdk() {
           updatedAt: d.updatedAt || embedded.updatedAt || null,
           deviceName: d.deviceName || embedded.deviceName || "Outro aparelho",
           appVersion: d.appVersion || embedded.appVersion || "",
-          sizeBytes: Number(d.sizeBytes) || new TextEncoder().encode(d.payloadJson).length
+          sizeBytes: Number(d.sizeBytes) || new TextEncoder().encode(d.payloadJson).length,
+          payloadFormat: d.payloadFormat || "json-v3",
+          customCatalogCount: Number(d.customCatalogCount) || (summary && Number(summary.qCustom)) || 0,
+          summary
         }
       };
     }
@@ -9466,17 +9735,73 @@ async function carregarFirebaseSdk() {
           appVersion: QGK_APP_VER
         }
       };
-      const payloadJson = JSON.stringify(envelope);
-      const sizeBytes = new TextEncoder().encode(payloadJson).length;
+      const fullJson = JSON.stringify(envelope);
+      const sizeBytes = new TextEncoder().encode(fullJson).length;
+      let payloadJson = fullJson;
+      let payloadFormat = "json-v3";
+      let snapshotChunkCount = 0;
+      let snapshotEncoding = "";
+      let snapshotRawBytes = 0;
+      let snapshotStoredBytes = 0;
+      let customCatalogId = null;
+      let customCatalogCount = 0;
+      let customCatalogChunkCount = 0;
+      let customCatalogEncoding = "";
+      let customCatalogRawBytes = 0;
+      let customCatalogStoredBytes = 0;
+      const summary = resumirPayloadSync(payload);
+
       if (sizeBytes > FIREBASE_MAX_DOC_BYTES) {
-        const e = new Error("O backup ultrapassa o limite seguro de tamanho do Firestore. Nenhuma cópia foi sobrescrita; use o backup JSON local.");
-        e.code = "qgk/payload-too-large";
-        throw e;
+        let snapshotEnvelope = envelope;
+        const compactado = compactarQuestoesParaFirebase(envelope);
+        customCatalogCount = compactado.catalogo.length;
+
+        if (customCatalogCount) {
+          customCatalogId = await hashSha256Firebase(compactado.catalogoJson);
+          const preparadoCatalogo = await prepararChunksTexto(compactado.catalogoJson);
+          customCatalogChunkCount = preparadoCatalogo.partes.length;
+          customCatalogEncoding = preparadoCatalogo.encoding;
+          customCatalogRawBytes = preparadoCatalogo.rawBytes;
+          customCatalogStoredBytes = preparadoCatalogo.storedBytes;
+          gistUiMsg = `Preparando catálogo de ${customCatalogCount.toLocaleString("pt-BR")} questões…`;
+          atualizarUISyncGist();
+          await garantirCatalogoFirebase(customCatalogId, preparadoCatalogo);
+          // Conteúdo imutável do catálogo é armazenado uma vez por hash; o snapshot
+          // contém apenas referências/status e continua abaixo do limite por documento.
+          snapshotEnvelope = compactado.envelope;
+        }
+
+        const snapshotJson = JSON.stringify(snapshotEnvelope);
+        const preparadoSnapshot = await prepararChunksTexto(snapshotJson);
+        snapshotChunkCount = preparadoSnapshot.partes.length;
+        snapshotEncoding = preparadoSnapshot.encoding;
+        snapshotRawBytes = preparadoSnapshot.rawBytes;
+        snapshotStoredBytes = preparadoSnapshot.storedBytes;
+        gistUiMsg = "Salvando backup em blocos seguros do Firestore…";
+        atualizarUISyncGist();
+        await escreverChunksFirebase("snapshot", syncId, preparadoSnapshot);
+        // Evita que versões antigas tentem aplicar um snapshot incompleto: elas
+        // veem um marcador sem estado e recusam o pull em vez de apagar dados locais.
+        payloadJson = JSON.stringify({ _qgkChunked: 1, version: 1 });
+        payloadFormat = FIREBASE_CHUNK_FORMAT;
       }
+
       const ref = firebaseDocRef();
       const record = {
         ownerUid: firebaseUser.uid,
         payloadJson,
+        payloadFormat,
+        snapshotChunkCount,
+        snapshotEncoding,
+        snapshotRawBytes,
+        snapshotStoredBytes,
+        customCatalogId,
+        customCatalogCount,
+        customCatalogChunkCount,
+        customCatalogEncoding,
+        customCatalogRawBytes,
+        customCatalogStoredBytes,
+        summary,
         syncId,
         seq: nextSeq,
         updatedAt: nowIso,
@@ -9496,8 +9821,8 @@ async function carregarFirebaseSdk() {
         }
         tx.set(ref, record);
       });
-      await aguardarFirebase(write, "salvar o backup no Firestore");
-      return { syncId, nextSeq, nowIso, sizeBytes };
+      await aguardarFirebase(write, "salvar o manifesto do backup no Firestore");
+      return { syncId, nextSeq, nowIso, sizeBytes, chunked: payloadFormat === FIREBASE_CHUNK_FORMAT, customCatalogCount, customCatalogChunkCount };
     }
 
     function agendarSyncGist(delayMs = 6000) {
@@ -9619,7 +9944,9 @@ async function carregarFirebaseSdk() {
             gistSyncError = "";
             gistPendingConflict = null;
             gistUiState = changedMidFlight ? "pending" : "ok";
-            gistUiMsg = msg || `Backup salvo no Firebase (${formatarBytesCurto(res.sizeBytes)}).`;
+            gistUiMsg = res.chunked
+              ? `${msg || "Backup salvo no Firebase."} Tamanho total: ${formatarBytesCurto(res.sizeBytes)}; catálogo preservado em blocos seguros.`
+              : (msg || `Backup salvo no Firebase (${formatarBytesCurto(res.sizeBytes)}).`);
             if (!silent) {
               setAlertaGist("ok", gistUiMsg);
               showToast({ type: "ok", kicker: "FIREBASE", title: "Progresso sincronizado com segurança." });
@@ -9627,7 +9954,7 @@ async function carregarFirebaseSdk() {
           };
 
           const doPull = async (freshRemote = null) => {
-            const latestRemote = freshRemote || await lerBackupFirebase();
+            const latestRemote = freshRemote || await lerBackupFirebase({ hydrate: true });
             const valid = Boolean(latestRemote.exists && latestRemote.payload && typeof latestRemote.payload === "object");
             if (!valid) throw new Error("Ainda não existe backup no Firebase. A cópia local não foi alterada.");
             const latestMeta = latestRemote.meta || {};
@@ -9665,7 +9992,8 @@ async function carregarFirebaseSdk() {
           }
           if (forcePull) {
             if (!remoteValid) throw new Error("Ainda não existe backup no Firebase. A cópia local foi mantida.");
-            return await doPull(remote);
+            const fullRemote = await lerBackupFirebase({ hydrate: true });
+            return await doPull(fullRemote);
           }
           if (!remoteValid) {
             return showConflict("O Firebase ainda não tem backup. Escolha explicitamente qual cópia inicializar.");
@@ -9698,7 +10026,8 @@ async function carregarFirebaseSdk() {
               gistUiMsg = "Há progresso novo no Firebase. Sincronize ao terminar a atividade atual.";
               return false;
             }
-            return await doPull(remote);
+            const fullRemote = await lerBackupFirebase({ hydrate: true });
+            return await doPull(fullRemote);
           }
 
           return showConflict();
