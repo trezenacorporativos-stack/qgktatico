@@ -17,7 +17,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <script>window.__QGK_PWA_BUNDLE__ = true;</script>
   <script>
-    window.__QGK_VERSION__ = "4.7.0";
+    window.__QGK_VERSION__ = "4.7.1";
     window.__qgkShowBootError = function(title, detail) {
       try {
         var prev = document.getElementById("qgkBootError");
@@ -31,10 +31,10 @@
         h.textContent = title || "Falha ao iniciar o QGK Tático";
         var p = document.createElement("p");
         p.style.cssText = "font-size:13px;line-height:1.5;color:#D1D5DB;margin:0 0 12px;";
-        p.textContent = "Seu progresso salvo no IndexedDB não será apagado ao limpar o cache. Publique todos os arquivos do pacote qgk-tatico-pwa-firebase-sync.zip juntos, sem apagar os arquivos existentes da pasta do app.";
+        p.textContent = "Seu progresso salvo no IndexedDB não será apagado ao limpar o cache. Publique todos os arquivos do pacote qgk-tatico-pwa-firebase-sync-v4.7.1.zip juntos, sem apagar os arquivos existentes da pasta do app.";
         var pre = document.createElement("pre");
         pre.style.cssText = "font-size:11px;white-space:pre-wrap;word-break:break-word;background:#090B10;padding:10px;border-radius:8px;border:1px solid #262C3A;margin:0 0 14px;color:#FCA5A5;";
-        pre.textContent = String(detail || "Erro desconhecido (v4.7.0)");
+        pre.textContent = String(detail || "Erro desconhecido (v4.7.1)");
         var btn = document.createElement("button");
         btn.id = "btnQgkRecover";
         btn.type = "button";
@@ -64,13 +64,13 @@
       if (msg.indexOf("ResizeObserver loop") !== -1) return;
       if (msg === "Script error." && window.__QGK_APP_BOOTED__) return;
       if (!window.__QGK_APP_BOOTED__) {
-        window.__qgkShowBootError("Erro ao carregar o QGK Tático (v4.7.0)", msg || "Falha de script ao iniciar.");
+        window.__qgkShowBootError("Erro ao carregar o QGK Tático (v4.7.1)", msg || "Falha de script ao iniciar.");
       }
     });
     window.addEventListener("unhandledrejection", function(ev) {
       if (!window.__QGK_APP_BOOTED__) {
         var r = ev && ev.reason;
-        window.__qgkShowBootError("Erro na inicialização (v4.7.0)", (r && r.message) ? r.message : String(r || "Promise rejeitada"));
+        window.__qgkShowBootError("Erro na inicialização (v4.7.1)", (r && r.message) ? r.message : String(r || "Promise rejeitada"));
       }
     });
   </script>
@@ -231,7 +231,7 @@
       <section class="section active" id="tab-painel">
         <div class="page-header">
           <div>
-            <div class="page-kicker">// QGK TÁTICO v4.7.0 · COMANDO CENTRAL</div>
+            <div class="page-kicker">// QGK TÁTICO v4.7.1 · COMANDO CENTRAL</div>
             <h1 class="page-title">PAINEL TÁTICO</h1>
             <p class="page-sub">Telemetria operacional em tempo real, aproveitamento por disciplina e missões diárias.</p>
           </div>
@@ -1753,7 +1753,7 @@
               <button class="btn btn-sm btn-gold" id="btnInstallPwaCard" style="display:none;">Instalar Aplicativo</button>
               <button class="btn btn-sm" id="btnPwaHelp">Como instalar no celular / PC</button>
             </div>
-            <div class="muted mono" style="font-size:11px; margin-top:10px;" id="pwaSwMeta">v4.7.0 · Service Worker: verificando...</div>
+            <div class="muted mono" style="font-size:11px; margin-top:10px;" id="pwaSwMeta">v4.7.1 · Service Worker: verificando...</div>
           </div>
 
           <div class="card">
@@ -1827,14 +1827,14 @@
     <button class="btn btn-xs btn-ghost" id="btnDismissPwa" aria-label="Fechar aviso">✕</button>
   </div>
 
-  <script src="./data-core.js?v=4.6.0" onerror="window.__qgkShowBootError('Arquivo data-core.js ausente (pacote v4.7.0)', 'Envie o pacote qgk-tatico-pwa-firebase-sync.zip inteiro (não apenas o index.html).')"></script>
-  <script src="./firebase-config.js?v=4.7.0" onerror="window.__qgkShowBootError('Arquivo firebase-config.js ausente', 'O arquivo de configuração Firebase precisa estar na pasta do site.')"></script>
-  <script src="./app.js?v=4.7.0" onerror="window.__qgkShowBootError('Arquivo app.js ausente (v4.7.0)', 'Envie o pacote qgk-tatico-pwa-firebase-sync.zip inteiro (não apenas o index.html).')"></script>
+  <script src="./data-core.js?v=4.6.0" onerror="window.__qgkShowBootError('Arquivo data-core.js ausente (pacote v4.7.1)', 'Envie o pacote qgk-tatico-pwa-firebase-sync-v4.7.1.zip inteiro (não apenas o index.html).')"></script>
+  <script src="./firebase-config.js?v=4.7.1" onerror="window.__qgkShowBootError('Arquivo firebase-config.js ausente', 'O arquivo de configuração Firebase precisa estar na pasta do site.')"></script>
+  <script src="./app.js?v=4.7.1" onerror="window.__qgkShowBootError('Arquivo app.js ausente (v4.7.1)', 'Envie o pacote qgk-tatico-pwa-firebase-sync-v4.7.1.zip inteiro (não apenas o index.html).')"></script>
   <script>
     setTimeout(function() {
       if (!window.__QGK_APP_BOOTED__ && !document.getElementById("qgkBootError")) {
         var faltando = !window.__QGK_DATA_LOADED__ ? "data-core.js" : "app.js";
-        window.__qgkShowBootError("Módulo não carregado: " + faltando + " (v4.7.0)", "Os arquivos do PWA não foram carregados completamente. Se você subiu apenas o index.html, envie o pacote qgk-tatico-pwa-firebase-sync.zip completo (ou renomeie o arquivo único qgk-tatico.html para index.html).");
+        window.__qgkShowBootError("Módulo não carregado: " + faltando + " (v4.7.1)", "Os arquivos do PWA não foram carregados completamente. Se você subiu apenas o index.html, envie o pacote qgk-tatico-pwa-firebase-sync-v4.7.1.zip completo (ou renomeie o arquivo único qgk-tatico.html para index.html).");
       }
     }, 400);
   </script>

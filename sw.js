@@ -1,10 +1,10 @@
-const CACHE_NAME = "qgk-tatico-v4.7.0-firebase-firestore-sync";
+const CACHE_NAME = "qgk-tatico-v4.7.1-firebase-popup-sync";
 const SHELL_URLS = [
   "./index.html",
   "./styles.css?v=4.6.0",
   "./data-core.js?v=4.6.0",
-  "./firebase-config.js?v=4.7.0",
-  "./app.js?v=4.7.0",
+  "./firebase-config.js?v=4.7.1",
+  "./app.js?v=4.7.1",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png",

@@ -96,7 +96,7 @@
     let archiveFailed = false;
     let archiveLoadPromise = null;
     let coreCatalog = [];
-    const QGK_APP_VER = "4.7.0";
+    const QGK_APP_VER = "4.7.1";
     const QGK_BUILD_VER = "4.6.0";
     let dbUpgradedFromV1 = false;
     const memDB = {
@@ -8978,7 +8978,7 @@
     }
 
     /* =========================================================================
-       v4.7.0 — SINCRONIZAÇÃO FIREBASE FIRESTORE (GOOGLE AUTH · OFFLINE-FIRST)
+       v4.7.1 — SINCRONIZAÇÃO FIREBASE FIRESTORE · LOGIN POPUP (GOOGLE AUTH · OFFLINE-FIRST)
        O progresso continua no IndexedDB; o Firestore guarda somente snapshots
        autenticados por usuário. O Gist existente não é apagado nem alterado.
        ========================================================================= */
@@ -9135,7 +9135,7 @@
       let badgeCls = "tag mono";
 
       if (connected) {
-        if (gistSyncInFlight) {
+        if (gistSyncInFlight || gistUiState === "busy") {
           pillTxt = "SINCRONIZANDO...";
           badgeTxt = gistUiMsg || "SINCRONIZANDO...";
           pillCls += " sync-busy"; badgeCls += " tag-blue";
@@ -9163,6 +9163,9 @@
           pillTxt = "GOOGLE CONECTADO"; badgeTxt = "VERIFICANDO FIRESTORE";
           pillCls += " sync-busy"; badgeCls += " tag-blue";
         }
+      } else if (gistUiState === "busy") {
+        pillTxt = "CONECTANDO..."; badgeTxt = gistUiMsg || "CONECTANDO AO GOOGLE";
+        pillCls += " sync-busy"; badgeCls += " tag-blue";
       } else if (gistUiState === "err") {
         pillTxt = "ERRO FIREBASE"; badgeTxt = "VERIFIQUE A CONFIGURAÇÃO";
         pillCls += " sync-err"; badgeCls += " tag-red";
@@ -9207,7 +9210,7 @@
         if (sizeEl) sizeEl.textContent = formatarBytesCurto(cfg.lastSizeBytes);
       }
 
-      const busy = Boolean(gistSyncInFlight);
+      const busy = Boolean(gistSyncInFlight) || gistUiState === "busy";
       ["btnGistSyncNow", "btnGistPushForce", "btnGistPullForce", "btnGistConnect", "btnGistResolveRemote", "btnGistResolveLocal"].forEach(id => {
         const b = $(id); if (b) b.disabled = busy;
       });
@@ -9413,6 +9416,8 @@ async function carregarFirebaseSdk() {
       if (code.includes("unauthorized-domain")) return "Este domínio ainda não está autorizado no Firebase Authentication. Autorize o endereço exato do app em Authentication → Settings → Authorized domains.";
       if (code.includes("operation-not-allowed")) return "O login Google ainda não está habilitado em Firebase Authentication → Sign-in method.";
       if (code.includes("permission-denied") || code.includes("missing-or-insufficient-permissions")) return "O Firestore recusou o acesso. Publique as regras seguras de Firestore indicadas para o QGK e confirme que entrou com Google.";
+      if (code.includes("popup-blocked")) return "O navegador bloqueou a janela de login. Abra o site no Chrome normal e toque novamente em Entrar com Google.";
+      if (code.includes("popup-closed-by-user") || code.includes("cancelled-popup-request")) return "A janela de login foi fechada antes de concluir. Toque em Entrar com Google e conclua a seleção da conta.";
       if (code.includes("unauthenticated")) return "A sessão Google expirou. Entre novamente no Firebase.";
       if (code.includes("unavailable") || code.includes("network-request-failed")) return "Sem resposta do Firebase. Verifique a conexão; seus dados locais foram mantidos.";
       if (err.isTimeout) return err.message;
@@ -9769,21 +9774,35 @@ async function carregarFirebaseSdk() {
           return;
         }
         try {
+          gistUiState = "busy";
+          gistSyncError = "";
+          gistUiMsg = "Carregando o login Google…";
+          setAlertaGist("", "");
+          atualizarUISyncGist();
           const mods = await carregarFirebaseSdk();
           const auth = firebaseAuthInstance;
+          if (!firebaseUser && auth && auth.currentUser) firebaseUser = auth.currentUser;
           if (firebaseUser) {
             gistEditMode = false;
+            gistUiState = "busy";
             atualizarUISyncGist();
             await sincronizarGist({ reason: "connect", silent: false });
             return;
           }
           const provider = new mods.auth.GoogleAuthProvider();
           provider.setCustomParameters({ prompt: "select_account" });
-          setAlertaGist("", "");
-          gistUiMsg = "Abrindo o login Google…";
+          gistUiMsg = "Aguardando a janela de login Google…";
           atualizarUISyncGist();
-          // Redirect é o fluxo recomendado para navegadores móveis.
-          await mods.auth.signInWithRedirect(auth, provider);
+          // Popup evita o fluxo de redirect entre domínios, que pode perder a sessão em alguns navegadores.
+          const result = await mods.auth.signInWithPopup(auth, provider);
+          if (!result || !result.user) throw new Error("O Google não retornou uma conta autenticada. Tente novamente e conclua a seleção da conta.");
+          firebaseUser = result.user;
+          firebaseAuthInitialized = true;
+          gistSyncReady = true;
+          gistUiState = "busy";
+          gistUiMsg = "Conta Google conectada. Verificando o Firestore…";
+          atualizarUISyncGist();
+          await sincronizarGist({ reason: "connect", silent: false });
         } catch (err) {
           gistUiState = "err";
           gistSyncError = gistUiMsg = traduzirErroFirebase(err);
@@ -9866,13 +9885,8 @@ async function carregarFirebaseSdk() {
         atualizarUISyncGist();
         return;
       }
-      carregarFirebaseSdk().then(async mods => {
-        try { await mods.auth.getRedirectResult(firebaseAuthInstance); }
-        catch (err) {
-          gistUiState = "err";
-          gistSyncError = gistUiMsg = traduzirErroFirebase(err);
-          setAlertaGist("err", gistUiMsg);
-        }
+      carregarFirebaseSdk().then(mods => {
+        // A versão atual usa signInWithPopup; não é necessário iniciar o fluxo de redirect.
         if (firebaseAuthUnsubscribe) return;
         firebaseAuthUnsubscribe = mods.auth.onAuthStateChanged(firebaseAuthInstance, user => {
           firebaseUser = user || null;
