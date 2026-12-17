@@ -9353,8 +9353,9 @@
       let controller = null;
       let timeoutId = null;
       let timedOut = false;
+      const { syncStep = "concluir a solicitação", ...fetchOpts } = opts || {};
       try {
-        const requestOpts = { cache: "no-store", ...opts };
+        const requestOpts = { cache: "no-store", ...fetchOpts };
         if (typeof AbortController !== "undefined") {
           controller = new AbortController();
           requestOpts.signal = controller.signal;
@@ -9368,7 +9369,7 @@
           timeoutId = setTimeout(() => {
             timedOut = true;
             if (controller) { try { controller.abort(); } catch (_) {} }
-            const e = new Error(`O GitHub demorou mais de ${Math.ceil(GIST_REQUEST_TIMEOUT_MS / 1000)} segundos para responder. Tente novamente com uma conexão estável.`);
+            const e = new Error(`O GitHub demorou mais de ${Math.ceil(GIST_REQUEST_TIMEOUT_MS / 1000)} segundos para ${syncStep}. Tente novamente com uma conexão estável.`);
             e.isTimeout = true;
             reject(e);
           }, GIST_REQUEST_TIMEOUT_MS);
@@ -9399,7 +9400,8 @@
       for (let page = 1; page <= 3; page++) {
         const list = await ghFetchJson(`${GIST_API_BASE}?per_page=100&page=${page}`, {
           method: "GET",
-          headers: githubHeaders(token)
+          headers: githubHeaders(token),
+          syncStep: "listar seus Gists"
         });
         if (!Array.isArray(list) || !list.length) break;
         for (let i = 0; i < list.length; i++) {
@@ -9428,14 +9430,15 @@
     async function baixarGistPayload(token, gistId) {
       const gist = await ghFetchJson(`${GIST_API_BASE}/${encodeURIComponent(gistId)}`, {
         method: "GET",
-        headers: githubHeaders(token)
+        headers: githubHeaders(token),
+        syncStep: "ler o Gist salvo"
       });
       const files = (gist && gist.files) || {};
       const file = files[GIST_FILENAME] || Object.values(files).find(f => f && f.filename && f.filename.endsWith(".json"));
       if (!file) return { gist, payload: null, sizeBytes: 0 };
       let content = file.content || "";
       if (file.truncated && file.raw_url) {
-        const result = await ghRequestText(file.raw_url, { method: "GET" });
+        const result = await ghRequestText(file.raw_url, { method: "GET", syncStep: "baixar o arquivo completo do Gist" });
         if (!result.resp.ok) throw new Error(`Falha ao baixar conteúdo completo do Gist (HTTP ${result.resp.status}).`);
         content = result.txt;
       }
@@ -9470,7 +9473,8 @@
       const gist = await ghFetchJson(url, {
         method: isCreate ? "POST" : "PATCH",
         headers: githubHeaders(cfg.token, true),
-        body
+        body,
+        syncStep: isCreate ? "criar o Gist" : "atualizar o Gist"
       });
       return { gist, syncId, nextSeq, nowIso, sizeBytes: serialized.length };
     }
@@ -9898,12 +9902,10 @@
           gistPendingConflict = null;
           gistUiState = "busy";
           atualizarUISyncGist();
-          const ok = await sincronizarGist({ reason: "connect", silent: false });
-          if (!ok && gistUiState === "err" && !cfg.token) {
-            safeStorage.remove(GIST_CFG_KEY);
-            gistEditMode = false;
-            atualizarUISyncGist();
-          }
+          // Preserve a configuração mesmo se o primeiro pedido falhar (ex.: timeout).
+          // Antes, o estado anterior `cfg` era usado para apagar o token recém-salvo
+          // quando uma conexão inicial dava erro, obrigando a pessoa a colá-lo de novo.
+          await sincronizarGist({ reason: "connect", silent: false });
         });
       }
 
