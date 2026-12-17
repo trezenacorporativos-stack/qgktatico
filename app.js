@@ -409,7 +409,10 @@
             simuladosProgresso: (parsed.simuladosProgresso && typeof parsed.simuladosProgresso === "object") ? parsed.simuladosProgresso : {},
             cronogramaCheck: parsed.cronogramaCheck || {},
             cronogramaXpGanho: parsed.cronogramaXpGanho || {},
-            cronogramaCustom: parsed.cronogramaCustom || {}
+            cronogramaCustom: parsed.cronogramaCustom || {},
+            cronogramaPerfil: (parsed.cronogramaPerfil && typeof parsed.cronogramaPerfil === "object" && !Array.isArray(parsed.cronogramaPerfil)) ? parsed.cronogramaPerfil : {},
+            cronogramaPlanos: (parsed.cronogramaPlanos && typeof parsed.cronogramaPlanos === "object" && !Array.isArray(parsed.cronogramaPlanos)) ? parsed.cronogramaPlanos : {},
+            cronogramaAvaliacao: (parsed.cronogramaAvaliacao && typeof parsed.cronogramaAvaliacao === "object" && !Array.isArray(parsed.cronogramaAvaliacao)) ? parsed.cronogramaAvaliacao : null
           };
         }
       } catch (_) {
@@ -3741,10 +3744,270 @@
     /* =========================================================================
        12. CRONOGRAMA 2.0 (PROGRESSO REAL POR CARREIRA & TAREFAS CUSTOM)
        ========================================================================= */
+    const CRONO_MATERIAS_EDITAL = {
+      pcsp: [
+        { id: "portugues", nome: "Língua Portuguesa", peso: 1.2, aliases: ["portugues", "lingua portuguesa"], chaves: ["portugues"], temas: ["Interpretação e compreensão de texto", "Crase, regência e concordância", "Coesão, pontuação e reescrita"] },
+        { id: "penal", nome: "Direito Penal", peso: 1.15, aliases: ["direito penal", "codigo penal", "penal"], chaves: ["direito penal", "codigo penal"], temas: ["Parte Geral e teoria do crime", "Crimes contra a pessoa e o patrimônio", "Crimes contra a Administração Pública"] },
+        { id: "processo", nome: "Processo Penal", peso: 1.0, aliases: ["processo penal", "cpp"], chaves: ["processo penal", "cpp"], temas: ["Inquérito policial e ação penal", "Prisão em flagrante e medidas cautelares", "Provas e cadeia de custódia"] },
+        { id: "constitucional", nome: "Direito Constitucional", peso: 0.9, aliases: ["direito constitucional", "constitucional"], chaves: ["constitucional"], temas: ["Direitos e garantias fundamentais (art. 5º)", "Remédios constitucionais", "Segurança pública (art. 144)"] },
+        { id: "administrativo", nome: "Direito Administrativo", peso: 0.9, aliases: ["direito administrativo", "administrativo"], chaves: ["direito administrativo", "adm publica"], temas: ["Princípios, atos e poderes administrativos", "Agentes públicos e responsabilidade", "Organização e deveres da Administração"] },
+        { id: "especial", nome: "Legislação Especial", peso: 0.95, aliases: ["legislacao especial", "leis especiais"], chaves: ["legislacao especial", "abuso de autoridade", "lei 11 343", "maria da penha"], temas: ["Abuso de Autoridade e legislação correlata", "Leis especiais previstas no edital", "Lei seca: conceitos, prazos e exceções"] },
+        { id: "informatica", nome: "Informática", peso: 0.75, aliases: ["informatica", "tecnologia da informacao"], chaves: ["informatica"], temas: ["Redes, internet e segurança da informação", "Windows, Office e ferramentas de produtividade", "Segurança digital e proteção de dados"] },
+        { id: "rlm", nome: "Raciocínio Lógico", peso: 0.75, aliases: ["raciocinio logico", "rlm"], chaves: ["raciocinio logico", "rlm"], temas: ["Proposições, negações e equivalências", "Tabela-verdade e argumentos", "Porcentagem e problemas lógicos"] }
+      ],
+      pmsp: [
+        { id: "portugues", nome: "Língua Portuguesa", peso: 1.3, aliases: ["portugues", "lingua portuguesa"], chaves: ["portugues"], temas: ["Interpretação e coesão", "Crase, regência e concordância", "Pontuação, classes de palavras e reescrita"] },
+        { id: "matematica", nome: "Matemática", peso: 1.2, aliases: ["matematica"], chaves: ["matematica"], temas: ["Porcentagem, razão e regra de três", "MMC, MDC, equações e sistemas", "Geometria, áreas e Teorema de Pitágoras"] },
+        { id: "historia", nome: "História", peso: 0.8, aliases: ["historia"], chaves: ["historia"], temas: ["Guerras Mundiais e Era Vargas", "História do Brasil prevista no edital", "Revisão cronológica dos períodos cobrados"] },
+        { id: "geografia", nome: "Geografia", peso: 0.8, aliases: ["geografia"], chaves: ["geografia"], temas: ["Relevo, clima e biomas do Brasil", "Geografia física e humana", "Mapas, território e regionalização"] },
+        { id: "informatica", nome: "Informática", peso: 0.55, aliases: ["informatica"], chaves: ["informatica"], temas: ["Windows, Office e Google Workspace", "MS Teams e ferramentas digitais", "Segurança da informação"] },
+        { id: "atualidades", nome: "Atualidades", peso: 0.65, aliases: ["atualidades"], chaves: ["atualidades"], temas: ["Atualidades do período previsto no edital", "Política nacional, sociedade e geopolítica", "Revisão de fatos relevantes e fontes confiáveis"] },
+        { id: "adm_leg_pm", nome: "Administração Pública e Legislação PM-SP", peso: 0.7, aliases: ["administracao publica e legislacao pm sp", "administracao publica", "legislacao pm sp", "ce sp"], chaves: ["adm publica", "administracao publica", "ce sp"], temas: ["CF/88, Constituição Estadual e legislação da PM-SP", "Princípios da Administração e Decreto estadual", "Lei seca e normas previstas no edital"] },
+        { id: "redacao", nome: "Redação", peso: 0.8, aliases: ["redacao", "texto dissertativo"], chaves: ["redacao", "dissertativa"], temas: ["Planejamento de tese e repertório", "Desenvolvimento de argumentos e coesão", "Redação cronometrada e revisão final"] }
+      ],
+      gcm_campinas: [
+        { id: "portugues", nome: "Língua Portuguesa", peso: 1.2, aliases: ["portugues", "lingua portuguesa"], chaves: ["portugues"], temas: ["Interpretação, sinônimos e antônimos", "Crase, regência e concordância", "Pontuação, colocação e classes de palavras"] },
+        { id: "mat_rlm", nome: "Matemática e Raciocínio Lógico", peso: 0.7, aliases: ["matematica e raciocinio logico", "matematica rlm", "matematica", "raciocinio logico", "rlm"], chaves: ["matematica", "raciocinio logico", "rlm"], temas: ["Porcentagem, razão e regra de três", "Equações, geometria e proporção", "Diagramas, sequências e lógica"] },
+        { id: "especificos_gcm", nome: "Conhecimentos Específicos e Legislação GCM", peso: 2.4, aliases: ["conhecimentos especificos e legislacao gcm", "conhecimentos especificos gcm", "especificos gcm", "legislacao especifica gcm"], chaves: ["estatuto das guardas", "susp", "lei 13 022", "codigo penal", "ctb", "eca", "maria da penha", "abuso de autoridade", "impo", "crimes ambientais"], temas: ["Estatuto Geral das Guardas e SUSP", "Código Penal, CPP e leis especiais do Anexo I", "CTB, uso diferenciado da força e Direitos Humanos"] },
+        { id: "municipal", nome: "Legislação Municipal", peso: 0.4, aliases: ["legislacao municipal", "lei municipal", "estatuto do servidor de campinas"], chaves: ["legislacao municipal", "lei 1 399", "estatuto do servidor", "decreto 21 019"], temas: ["Estatuto do Servidor de Campinas e artigos do edital", "Decretos municipais previstos no Anexo I", "Lei seca municipal: competências e prazos"] },
+        { id: "campinas", nome: "Conhecimentos de Campinas e RMC", peso: 0.55, aliases: ["conhecimentos de campinas e rmc", "campinas", "rmc", "regiao metropolitana de campinas"], chaves: ["campinas", "rmc", "municipios integrantes", "cidades limitrofes"], temas: ["Campinas e RMC: municípios integrantes e limítrofes", "Zonas, distritos e geografia urbana de Campinas", "Principais próprios públicos e referências locais"] }
+      ],
+      pfprf: [
+        { id: "portugues", nome: "Língua Portuguesa", peso: 1.0, aliases: ["portugues", "lingua portuguesa"], chaves: ["portugues"], temas: ["Interpretação, reescrita e coesão", "Sintaxe e pontuação", "Concordância, regência e crase"] },
+        { id: "informatica", nome: "Informática", peso: 0.8, aliases: ["informatica"], chaves: ["informatica"], temas: ["Redes, segurança e sistemas", "Internet, dados e proteção da informação", "Ferramentas digitais previstas no edital"] },
+        { id: "ctb", nome: "Trânsito (CTB)", peso: 1.2, aliases: ["transito", "ctb", "codigo de transito"], chaves: ["ctb", "transito"], temas: ["Normas de circulação e conduta", "Infrações, penalidades e medidas administrativas", "Crimes de trânsito e competências"] },
+        { id: "administrativo", nome: "Direito Administrativo", peso: 1.0, aliases: ["direito administrativo", "administrativo"], chaves: ["direito administrativo", "adm publica"], temas: ["Poderes e atos administrativos", "Princípios, agentes e responsabilidade", "Organização administrativa"] },
+        { id: "penal", nome: "Direito Penal", peso: 0.9, aliases: ["direito penal", "codigo penal", "penal"], chaves: ["direito penal", "codigo penal"], temas: ["Teoria do crime e aplicação da lei penal", "Crimes contra a Administração Pública", "Crimes contra pessoa e patrimônio"] },
+        { id: "processo", nome: "Processo Penal", peso: 0.9, aliases: ["processo penal", "cpp"], chaves: ["processo penal", "cpp"], temas: ["Inquérito e ação penal", "Prisão em flagrante e prova", "Cadeia de custódia e procedimentos"] },
+        { id: "especial", nome: "Legislação Especial", peso: 0.9, aliases: ["legislacao especial", "leis especiais"], chaves: ["legislacao especial", "lei 11 343", "lei 12 850", "abuso de autoridade"], temas: ["Leis de Drogas e Organização Criminosa", "Abuso de Autoridade e leis especiais do edital", "Lei seca e jurisprudência selecionada"] },
+        { id: "constitucional", nome: "Direito Constitucional", peso: 0.9, aliases: ["direito constitucional", "constitucional"], chaves: ["constitucional"], temas: ["Direitos fundamentais", "Administração Pública e segurança pública", "Organização do Estado e competências"] },
+        { id: "rlm", nome: "Raciocínio Lógico", peso: 0.7, aliases: ["raciocinio logico", "rlm"], chaves: ["raciocinio logico", "rlm"], temas: ["Tabela-verdade e proposições", "Equivalências, negações e argumentos", "Problemas lógicos e análise de dados"] }
+      ],
+      pp: [
+        { id: "lep", nome: "Lei de Execução Penal (LEP)", peso: 1.35, aliases: ["lei de execucao penal", "execucao penal", "lep"], chaves: ["lep", "execucao penal"], temas: ["Objeto, assistência e trabalho do preso", "Direitos, deveres e faltas disciplinares", "Regimes, benefícios e procedimentos da LEP"] },
+        { id: "portugues", nome: "Língua Portuguesa", peso: 0.9, aliases: ["portugues", "lingua portuguesa"], chaves: ["portugues"], temas: ["Interpretação e gramática", "Concordância, regência e pontuação", "Coesão e reescrita"] },
+        { id: "penal", nome: "Direito Penal", peso: 1.15, aliases: ["direito penal", "codigo penal", "penal"], chaves: ["direito penal", "codigo penal"], temas: ["Penas e teoria do crime", "Crimes contra a Administração Pública", "Crimes hediondos e crimes contra a pessoa"] },
+        { id: "processo", nome: "Processo Penal", peso: 0.95, aliases: ["processo penal", "cpp"], chaves: ["processo penal", "cpp"], temas: ["Prisões e liberdade", "Inquérito, prova e ação penal", "Procedimentos e garantias processuais"] },
+        { id: "constitucional", nome: "Direito Constitucional", peso: 0.9, aliases: ["direito constitucional", "constitucional"], chaves: ["constitucional"], temas: ["Art. 5º e garantias da pessoa presa", "Direitos fundamentais e segurança pública", "Administração Pública na Constituição"] },
+        { id: "especial", nome: "Legislação Especial", peso: 0.9, aliases: ["legislacao especial", "leis especiais"], chaves: ["legislacao especial", "abuso de autoridade", "lei 11 343", "lei 8 072"], temas: ["Abuso de Autoridade e Lei de Drogas", "Crimes hediondos e legislação correlata", "Lei seca prevista no edital"] },
+        { id: "administrativo", nome: "Direito Administrativo", peso: 0.75, aliases: ["direito administrativo", "administrativo"], chaves: ["direito administrativo", "adm publica"], temas: ["Regime disciplinar e agentes públicos", "Atos, poderes e princípios", "Responsabilidade administrativa"] },
+        { id: "informatica", nome: "Informática", peso: 0.55, aliases: ["informatica"], chaves: ["informatica"], temas: ["Informática básica e segurança", "Sistemas e ferramentas previstas no edital", "Revisão prática de conceitos digitais"] }
+      ],
+      misto_pmsp_gcm: [
+        { id: "portugues", nome: "Língua Portuguesa", peso: 1.2, aliases: ["portugues", "lingua portuguesa"], chaves: ["portugues"], temas: ["Interpretação e coesão", "Crase, regência e concordância", "Pontuação e reescrita"] },
+        { id: "mat_rlm", nome: "Matemática e Raciocínio Lógico", peso: 0.95, aliases: ["matematica e raciocinio logico", "matematica rlm", "matematica", "raciocinio logico", "rlm"], chaves: ["matematica", "raciocinio logico", "rlm"], temas: ["Porcentagem, razão e regra de três", "Equações, geometria e proporção", "Negações, diagramas e sequências"] },
+        { id: "especificos_gcm", nome: "Conhecimentos Específicos GCM", peso: 1.8, aliases: ["conhecimentos especificos gcm", "especificos gcm", "legislacao especifica gcm"], chaves: ["estatuto das guardas", "susp", "lei 13 022", "codigo penal", "ctb", "eca", "maria da penha", "abuso", "impo", "crimes ambientais"], temas: ["Estatuto das Guardas, SUSP e atuação municipal", "Código Penal, CTB e leis especiais do Anexo I", "Uso diferenciado da força e Direitos Humanos"] },
+        { id: "adm_leg_pm", nome: "Administração Pública e Legislação PM-SP", peso: 0.65, aliases: ["administracao publica e legislacao pm sp", "administracao publica", "legislacao pm sp", "ce sp"], chaves: ["adm publica", "administracao publica", "ce sp"], temas: ["CF/88, Constituição Estadual e normas da PM-SP", "Princípios da Administração e decretos estaduais", "Lei seca e legislação institucional"] },
+        { id: "humanidades", nome: "História, Geografia e Atualidades (PM-SP)", peso: 0.65, aliases: ["historia geografia e atualidades", "humanidades pm sp", "humanidades", "historia geografia atualidades"], chaves: ["historia", "geografia", "atualidades"], temas: ["História do Brasil, Guerras Mundiais e Era Vargas", "Geografia do Brasil: relevo, clima e biomas", "Atualidades e geopolítica do período do edital"] },
+        { id: "informatica", nome: "Informática", peso: 0.4, aliases: ["informatica"], chaves: ["informatica"], temas: ["Windows, Office e segurança da informação", "Google Workspace e ferramentas digitais", "Revisão prática de informática do edital"] },
+        { id: "campinas_local", nome: "Campinas, RMC e Legislação Municipal", peso: 0.6, aliases: ["campinas rmc e legislacao municipal", "campinas e rmc", "campinas", "rmc", "legislacao municipal"], chaves: ["campinas", "rmc", "municipal", "lei 1 399"], temas: ["Municípios da RMC e cidades limítrofes", "Zonas, distritos e próprios públicos de Campinas", "Estatuto do Servidor e decretos municipais do edital"] },
+        { id: "redacao", nome: "Redação", peso: 0.55, aliases: ["redacao", "texto dissertativo"], chaves: ["redacao", "dissertativa"], temas: ["Planejamento de tese e argumentos", "Coesão, repertório e proposta", "Redação cronometrada no padrão do edital PM-SP"] }
+      ],
+      misto_policial_sp: [
+        { id: "portugues", nome: "Língua Portuguesa", peso: 1.2, aliases: ["portugues", "lingua portuguesa"], chaves: ["portugues"], temas: ["Interpretação, coesão e conjunções", "Crase, regência e concordância", "Pontuação e reescrita"] },
+        { id: "mat_rlm", nome: "Matemática e Raciocínio Lógico", peso: 0.8, aliases: ["matematica e raciocinio logico", "matematica rlm", "matematica", "raciocinio logico", "rlm"], chaves: ["matematica", "raciocinio logico", "rlm"], temas: ["Porcentagem e regra de três", "Equações, geometria e diagramas", "Proposições e equivalências"] },
+        { id: "penal_process", nome: "Direito Penal e Processo Penal", peso: 1.05, aliases: ["direito penal e processo penal", "penal e processo penal", "penal processo penal"], chaves: ["direito penal", "processo penal", "cpp"], temas: ["Parte Geral e crimes contra pessoa, patrimônio e Administração", "Inquérito policial, flagrante e ação penal", "Cadeia de custódia e prisões"] },
+        { id: "const_admin", nome: "Direito Constitucional e Administrativo", peso: 0.95, aliases: ["direito constitucional e administrativo", "constitucional e administrativo", "constitucional administrativo"], chaves: ["constitucional", "administrativo", "adm publica"], temas: ["Art. 5º, remédios e art. 144", "LIMPE, atos, poderes e Constituição Estadual", "Agentes públicos e segurança pública"] },
+        { id: "leg_especial", nome: "Legislação Especial e GCM", peso: 1.0, aliases: ["legislacao especial e gcm", "legislacao especial", "leis especiais", "legislacao das guardas"], chaves: ["legislacao especial", "13 022", "abuso de autoridade", "maria da penha", "eca", "drogas", "susp"], temas: ["Estatuto das Guardas, Abuso de Autoridade e Maria da Penha", "Drogas, ECA e legislação especial", "Lei seca: hipóteses, prazos e exceções"] },
+        { id: "ctb", nome: "Trânsito (CTB)", peso: 0.75, aliases: ["transito", "ctb", "codigo de transito"], chaves: ["ctb", "transito"], temas: ["Normas de circulação e conduta", "Infrações e penalidades", "Crimes de trânsito"] },
+        { id: "informatica", nome: "Informática", peso: 0.45, aliases: ["informatica"], chaves: ["informatica"], temas: ["Windows, Office, Excel e segurança", "Redes e ferramentas digitais", "Revisão de informática prevista nos editais"] },
+        { id: "humanidades", nome: "História, Geografia e Atualidades", peso: 0.65, aliases: ["historia geografia e atualidades", "humanidades", "historia geografia atualidades"], chaves: ["historia", "geografia", "atualidades"], temas: ["História do Brasil e do mundo", "Geografia e urbanização", "Atualidades e geopolítica"] },
+        { id: "municipal_local", nome: "Legislação Municipal e Conhecimentos Locais", peso: 0.5, aliases: ["legislacao municipal e conhecimentos locais", "legislacao municipal", "conhecimentos locais", "campinas"], chaves: ["municipal", "campinas", "rmc", "lei 1 399"], temas: ["Lei municipal e estatuto do servidor conforme edital-alvo", "Campinas/RMC e referências locais", "Competências e organização municipal"] },
+        { id: "redacao", nome: "Redação / Discursiva", peso: 0.4, aliases: ["redacao discursiva", "redacao", "discursiva"], chaves: ["redacao", "discursiva"], temas: ["Planejamento de resposta e tese", "Coesão, fundamentação e conclusão", "Treino cronometrado no formato da prova"] }
+      ],
+      misto_gcms_pp: [
+        { id: "portugues", nome: "Língua Portuguesa", peso: 0.9, aliases: ["portugues", "lingua portuguesa"], chaves: ["portugues"], temas: ["Interpretação, classes e crase", "Concordância, regência e pontuação", "Coesão e reescrita"] },
+        { id: "mat_rlm", nome: "Matemática e Raciocínio Lógico", peso: 0.6, aliases: ["matematica e raciocinio logico", "matematica rlm", "matematica", "raciocinio logico", "rlm"], chaves: ["matematica", "raciocinio logico", "rlm"], temas: ["Porcentagem e regra de três", "Diagramas e problemas lógicos", "Equações e geometria básica"] },
+        { id: "penal_process", nome: "Direito Penal e Processo Penal", peso: 1.15, aliases: ["direito penal e processo penal", "penal e processo penal", "penal processo penal"], chaves: ["direito penal", "processo penal", "cpp"], temas: ["Crimes contra pessoa, patrimônio e Administração", "Inquérito, flagrante e preventiva", "Penas, ação penal e provas"] },
+        { id: "lep", nome: "Lei de Execução Penal (LEP)", peso: 1.1, aliases: ["lei de execucao penal", "execucao penal", "lep"], chaves: ["lep", "execucao penal"], temas: ["Objeto, assistência e trabalho", "Direitos, deveres e faltas", "Regimes e benefícios da LEP"] },
+        { id: "leg_gcm", nome: "Legislação GCM e Especial", peso: 1.35, aliases: ["legislacao gcm e especial", "legislacao das guardas", "estatuto das guardas", "legislacao especial gcm"], chaves: ["estatuto das guardas", "13 022", "susp", "abuso", "tortura", "drogas", "eca", "maria da penha"], temas: ["Estatuto das Guardas e SUSP", "Abuso de Autoridade, Tortura e Drogas", "ECA, Maria da Penha e leis do edital"] },
+        { id: "const_admin", nome: "Direito Constitucional e Administrativo", peso: 0.8, aliases: ["direito constitucional e administrativo", "constitucional e administrativo", "constitucional administrativo"], chaves: ["constitucional", "administrativo", "adm publica"], temas: ["Art. 5º, garantias e art. 144", "Atos, poderes e princípios administrativos", "Agentes públicos e responsabilidade"] },
+        { id: "ctb", nome: "Trânsito (CTB)", peso: 0.65, aliases: ["transito", "ctb", "codigo de transito"], chaves: ["ctb", "transito"], temas: ["Normas de circulação", "Infrações, penalidades e medidas", "Crimes de trânsito"] },
+        { id: "municipal_local", nome: "Legislação Municipal e Conhecimentos Locais", peso: 0.45, aliases: ["legislacao municipal e conhecimentos locais", "legislacao municipal", "conhecimentos locais", "campinas"], chaves: ["municipal", "campinas", "lei 1 399", "decreto 21 019"], temas: ["Legislação municipal do edital-alvo", "Estatuto do servidor e decretos locais", "Conhecimentos da cidade ou região do concurso"] },
+        { id: "informatica", nome: "Informática", peso: 0.4, aliases: ["informatica"], chaves: ["informatica"], temas: ["Informática básica e segurança", "Sistemas e ferramentas do edital", "Revisão prática de conceitos digitais"] }
+      ],
+      misto_express_2h: [
+        { id: "portugues", nome: "Língua Portuguesa", peso: 1.2, aliases: ["portugues", "lingua portuguesa"], chaves: ["portugues"], temas: ["Interpretação, crase e concordância", "Questões da banca do edital", "Coesão e pontuação"] },
+        { id: "mat_rlm", nome: "Matemática e Raciocínio Lógico", peso: 0.9, aliases: ["matematica e raciocinio logico", "matematica rlm", "matematica", "raciocinio logico", "rlm"], chaves: ["matematica", "raciocinio logico", "rlm"], temas: ["Porcentagem e regra de três", "Negações e equivalências", "Equações, diagramas e geometria"] },
+        { id: "penal_process", nome: "Direito Penal e Processo Penal", peso: 1.0, aliases: ["direito penal e processo penal", "penal e processo penal", "penal processo penal"], chaves: ["direito penal", "processo penal", "cpp"], temas: ["Direito Penal ou Processo Penal conforme rodízio", "Crimes e teoria do crime", "Inquérito, flagrante e prisões"] },
+        { id: "const_admin", nome: "Direito Constitucional e Administrativo", peso: 0.9, aliases: ["direito constitucional e administrativo", "constitucional e administrativo", "constitucional administrativo"], chaves: ["constitucional", "administrativo", "adm publica"], temas: ["Art. 5º, LIMPE e atos administrativos", "Direitos fundamentais e segurança pública", "Agentes públicos e poderes administrativos"] },
+        { id: "leg_especial", nome: "Legislação Especial", peso: 1.0, aliases: ["legislacao especial", "leis especiais"], chaves: ["legislacao especial", "abuso", "13 022", "maria da penha", "eca", "drogas"], temas: ["Leis especiais do edital-alvo", "Abuso, GCM, Maria da Penha, ECA ou Drogas", "Lei seca: leitura ativa e revisão de exceções"] },
+        { id: "ctb_info", nome: "CTB e Informática", peso: 0.6, aliases: ["ctb e informatica", "transito e informatica", "ctb informatica", "transito informatica"], chaves: ["ctb", "transito", "informatica"], temas: ["CTB ou Informática conforme alternância", "Infrações de trânsito e segurança digital", "Ferramentas do edital e revisão de conceitos"] },
+        { id: "edital_especifico", nome: "Matéria Específica do Edital", peso: 0.7, aliases: ["materia especifica do edital", "topico especifico do edital", "topico prioritario do seu edital", "conteudo especifico"], chaves: ["materia especifica", "topico prioritario", "edital alvo"], temas: ["Tópico de maior peso no edital-alvo", "História, Geografia, Campinas ou LEP conforme a carreira", "Revisão do conteúdo específico menos dominado"] },
+        { id: "redacao", nome: "Redação / Discursiva", peso: 0.4, aliases: ["redacao discursiva", "redacao", "discursiva"], chaves: ["redacao", "discursiva"], temas: ["Planejamento de tese e argumentos", "Coesão, fundamentação e conclusão", "Prática curta de redação ou resposta discursiva"] }
+      ]
+    };
+
+    const DIAS_CICLO_CRONOGRAMA = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
+
+    function normalizarTextoCronogramaCharlie(valor) {
+      return String(valor || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+    }
+
+    function hashTextoCronograma(valor) {
+      let h = 2166136261;
+      for (let i = 0; i < String(valor).length; i++) {
+        h ^= String(valor).charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return (h >>> 0).toString(36);
+    }
+
+    function obterMateriasDoEditalCronograma(carreiraId) {
+      return CRONO_MATERIAS_EDITAL[carreiraId] || CRONO_MATERIAS_EDITAL.pcsp;
+    }
+
+    function obterTemaDoEditalCronograma(carreiraId, materia, ocorrencia) {
+      const carreira = CARREIRAS_CRONOGRAMA[carreiraId];
+      const tarefas = (carreira?.dias || []).flatMap(d => d.tarefas || []);
+      const chaves = materia.chaves || [];
+      const generica = /^(?:\d+\s*)?(?:questoes?|itens?|simulado|raio\s*x|correcao|flashcards?|revisao|zerar|descanso|treino|ta\s*f|ajuste)/;
+      const candidatas = tarefas.filter(t => {
+        const norm = normalizarTextoCronogramaCharlie(t);
+        return !generica.test(norm) && chaves.some(k => norm.includes(normalizarTextoCronogramaCharlie(k)));
+      });
+      if (candidatas.length) {
+        let tema = candidatas[ocorrencia % candidatas.length].replace(/\s+/g, " ").trim();
+        tema = tema.replace(/^\s*\d+\s*(?:h(?:oras?)?|m(?:in)?)(?:\s*\d+\s*(?:min)?)?\s*[—–-]\s*/i, "");
+        const doisPontos = tema.indexOf(":");
+        if (doisPontos > 0 && doisPontos < 90) {
+          const prefixo = normalizarTextoCronogramaCharlie(tema.slice(0, doisPontos));
+          if (chaves.some(k => prefixo.includes(normalizarTextoCronogramaCharlie(k)))) tema = tema.slice(doisPontos + 1).trim();
+        } else {
+          const aliases = [...new Set([materia.nome, ...(materia.aliases || [])].map(normalizarTextoCronogramaCharlie).filter(Boolean))].sort((a, b) => b.length - a.length);
+          const temaNorm = normalizarTextoCronogramaCharlie(tema);
+          const alias = aliases.find(a => temaNorm === a || temaNorm.startsWith(`${a} `));
+          if (alias) {
+            let resto = tema.slice(alias.length).trim().replace(/^(?:vunesp|cebraspe)\s*/i, "").replace(/^[:—–-]\s*/, "");
+            if (resto.startsWith("(")) {
+              const fim = resto.indexOf(")");
+              if (fim > 1) {
+                const dentro = resto.slice(1, fim).trim();
+                if (dentro && !/^\d+\s*(?:q|questoes?)?$/i.test(dentro)) resto = `${dentro}${resto.slice(fim + 1)}`.trim();
+              }
+            }
+            if (resto) tema = resto;
+          }
+        }
+        tema = tema
+          .replace(/\s*\(\s*\d+\s*(?:h|hr|hrs|m|min)\s*\)\s*$/i, "")
+          .replace(/\s*[,;]?\s*\d+\s*(?:minutos?|mins?|m)\s*$/i, "")
+          .replace(/\s+/g, " ").trim();
+        return tema || candidatas[ocorrencia % candidatas.length];
+      }
+      const temas = materia.temas || [];
+      return temas.length ? temas[ocorrencia % temas.length] : `Conteúdo previsto em ${carreira?.nome || "seu edital"}`;
+    }
+
+    function escolherDiasDeEstudoCronograma(diasSemana) {
+      const padroes = {
+        1: [0],
+        2: [0, 3],
+        3: [0, 2, 5],
+        4: [0, 1, 3, 5],
+        5: [0, 1, 2, 3, 4],
+        6: [0, 1, 2, 3, 4, 5],
+        7: [0, 1, 2, 3, 4, 5, 6]
+      };
+      return padroes[Math.max(1, Math.min(7, Number(diasSemana) || 5))] || padroes[5];
+    }
+
+    function formatarMinutosCronograma(minutos) {
+      const min = Math.max(0, Math.round(Number(minutos) || 0));
+      const horas = Math.floor(min / 60);
+      const resto = min % 60;
+      if (horas && resto) return `${horas}h${String(resto).padStart(2, "0")}`;
+      if (horas) return `${horas}h`;
+      return `${resto} min`;
+    }
+
+    function gerarCronogramaPersonalizado(carreiraId, perfil) {
+      const carreira = CARREIRAS_CRONOGRAMA[carreiraId] || CARREIRAS_CRONOGRAMA.pcsp;
+      const materias = obterMateriasDoEditalCronograma(carreiraId);
+      const diasEstudo = escolherDiasDeEstudoCronograma(perfil.diasPorSemana);
+      const minutosDia = Math.max(15, Math.min(720, Number(perfil.minutosPorDia) || 120));
+      const exp = Number(perfil.experiencia) || 1;
+      const familiaridade = Number(perfil.familiaridade) || 1;
+      const tempoPorMateria = Object.fromEntries(materias.map(m => [m.id, 0]));
+      const ocorrenciasTema = Object.fromEntries(materias.map(m => [m.id, 0]));
+      const dias = DIAS_CICLO_CRONOGRAMA.map((dia, idx) => ({ dia: carreira.dias?.[idx]?.dia || dia, tarefas: [] }));
+      const resumo = normalizarTextoCronogramaCharlie(carreira.resumo || "");
+      const banca = resumo.includes("cebraspe") ? "itens Certo/Errado" : (resumo.includes("vunesp") ? "questões VUNESP" : "questões do edital");
+
+      diasEstudo.forEach((diaIdx, diaEstudoIdx) => {
+        const tarefas = dias[diaIdx].tarefas;
+        const introMax = familiaridade === 1 ? 10 : (familiaridade === 2 ? 5 : 0);
+        const introMin = diaEstudoIdx === 0 ? Math.min(introMax, Math.max(0, minutosDia - 15)) : 0;
+        if (introMin > 0) {
+          const texto = familiaridade === 1
+            ? `${introMin} min — Ambientação no QGK: abra esta trilha, localize o banco de questões do edital e teste como salvar um erro/anotação.`
+            : `${introMin} min — Preparação no QGK: confira a trilha selecionada e deixe questões/flashcards do edital prontos para a sessão.`;
+          tarefas.push(texto);
+        }
+
+        const disponivel = Math.max(15, minutosDia - introMin);
+        const proporcaoQuestoes = exp === 3 ? 0.27 : (exp === 2 ? 0.22 : 0.16);
+        const minutosQuestoes = Math.max(5, Math.round(disponivel * proporcaoQuestoes));
+        const minutosConteudo = Math.max(10, disponivel - minutosQuestoes);
+        const blocos = minutosConteudo < 38 ? 1 : (minutosConteudo < 95 ? 2 : (minutosConteudo < 200 ? 3 : (minutosConteudo < 360 ? 4 : 5)));
+        const duracoes = Array.from({ length: blocos }, (_, i) => Math.floor(minutosConteudo / blocos) + (i < (minutosConteudo % blocos) ? 1 : 0));
+        const usadasHoje = new Set();
+
+        duracoes.forEach((duracao, blocoIdx) => {
+          if (usadasHoje.size >= materias.length) usadasHoje.clear();
+          const candidatas = materias.filter(m => !usadasHoje.has(m.id));
+          const materia = candidatas.sort((a, b) => {
+            const nivelA = Number(perfil.niveis?.[a.id]) || 3;
+            const nivelB = Number(perfil.niveis?.[b.id]) || 3;
+            const prioridadeA = a.peso * (1 + (5 - nivelA) * 0.13) / (25 + tempoPorMateria[a.id]);
+            const prioridadeB = b.peso * (1 + (5 - nivelB) * 0.13) / (25 + tempoPorMateria[b.id]);
+            return prioridadeB - prioridadeA;
+          })[0] || materias[(diaIdx + blocoIdx) % materias.length];
+          usadasHoje.add(materia.id);
+          tempoPorMateria[materia.id] += duracao;
+          const nivel = Math.max(1, Math.min(5, Number(perfil.niveis?.[materia.id]) || 3));
+          const tema = obterTemaDoEditalCronograma(carreiraId, materia, ocorrenciasTema[materia.id]++);
+          let metodo;
+          if (nivel <= 2) metodo = "base teórica curta + exemplo guiado";
+          else if (exp === 1) metodo = "revisão de fundamentos + questões graduais";
+          else if (nivel === 3 || exp === 2) metodo = "recordação ativa + questões graduais";
+          else metodo = "questões cronometradas + análise dos erros";
+          tarefas.push(`${duracao} min — ${materia.nome}: ${metodo} — ${tema}.`);
+        });
+
+        const ultimaSessao = diaEstudoIdx === diasEstudo.length - 1;
+        const qtdQuestoes = Math.max(4, Math.round(minutosQuestoes / (exp === 1 ? 3 : 2.4)));
+        const tarefaQuestoes = ultimaSessao && diasEstudo.length >= 4 && minutosDia >= 90
+          ? `${minutosQuestoes} min — Mini-simulado de ${qtdQuestoes} ${banca} + correção dos erros do edital ${carreira.curto || carreira.nome}.`
+          : `${minutosQuestoes} min — ${qtdQuestoes} ${banca} do edital ${carreira.curto || carreira.nome} + corrigir e registrar os erros.`;
+        tarefas.push(tarefaQuestoes);
+      });
+
+      dias.forEach((dia, idx) => {
+        if (!diasEstudo.includes(idx)) dia.tarefas.push("Descanso programado — sem carga de estudo; retome o ciclo no próximo dia disponível.");
+      });
+
+      return {
+        geradoEm: new Date().toISOString(),
+        carreiraId,
+        minutosPorDia: minutosDia,
+        diasPorSemana: diasEstudo.length,
+        horasPorSemana: Math.round((minutosDia * diasEstudo.length / 60) * 10) / 10,
+        perfil: { familiaridade, experiencia: exp, minutosPorDia: minutosDia, diasPorSemana: diasEstudo.length, niveis: { ...(perfil.niveis || {}) } },
+        dias
+      };
+    }
+
     function obterTarefasDoDia(carreiraId, dIdx) {
-      const base = (CARREIRAS_CRONOGRAMA[carreiraId]?.dias[dIdx]?.tarefas || []).map((texto, tIdx) => ({
-        id: `base_${dIdx}_${tIdx}`, texto, custom: false
-      }));
+      const plano = estado.cronogramaPlanos && estado.cronogramaPlanos[carreiraId];
+      const diaPlano = Array.isArray(plano?.dias) ? plano.dias[dIdx] : null;
+      const textosPlano = Array.isArray(diaPlano?.tarefas) ? diaPlano.tarefas : null;
+      const textos = textosPlano || CARREIRAS_CRONOGRAMA[carreiraId]?.dias[dIdx]?.tarefas || [];
+      const base = textos.map((item, tIdx) => {
+        const texto = typeof item === "string" ? item : String(item?.texto || "");
+        const id = textosPlano ? `auto_${dIdx}_${tIdx}_${hashTextoCronograma(texto)}` : `base_${dIdx}_${tIdx}`;
+        return { id, texto, custom: false };
+      });
       const custom = estado.cronogramaCustom[`${carreiraId}__${dIdx}`] || [];
       return [...base, ...custom.map(c => ({ ...c, custom: true }))];
     }
@@ -3767,13 +4030,20 @@
       const carreiraId = estado.carreiraAtiva in CARREIRAS_CRONOGRAMA ? estado.carreiraAtiva : "pcsp";
       $("selectCarreira").value = carreiraId;
       const carreira = CARREIRAS_CRONOGRAMA[carreiraId];
+      const planoPersonalizado = estado.cronogramaPlanos && estado.cronogramaPlanos[carreiraId];
       const prog = calcularProgressoCarreira(carreiraId);
 
       $("carreiraAtivaLabel").textContent = carreira.nome;
       const tipoBadge = $("carreiraTipoBadge");
       if (tipoBadge) tipoBadge.style.display = carreira.tipo === "misto" ? "inline-flex" : "none";
       const infoMeta = $("carreiraInfoMeta");
-      if (infoMeta) infoMeta.textContent = carreira.resumo || "";
+      if (infoMeta) {
+        const baseMeta = carreira.resumo || "";
+        const seloPlano = planoPersonalizado
+          ? ` · Charlie personalizado: ${planoPersonalizado.diasPorSemana || 5} dias/semana · ${formatarMinutosCronograma(planoPersonalizado.minutosPorDia || 120)}/dia`
+          : "";
+        infoMeta.textContent = `${baseMeta}${seloPlano}`;
+      }
       $("cronogramaResumo").textContent = `${prog.done} de ${prog.total} metas concluídas`;
       $("cronogramaPct").textContent = `${prog.pct}%`;
       $("cronogramaBar").style.width = `${prog.pct}%`;
@@ -4145,6 +4415,316 @@
     /* =========================================================================
        14. CHARLIE I.A. — MENTOR TÁTICO BASEADO EM DADOS REAIS
        ========================================================================= */
+    function criarOpcaoCharlieCronograma(rotulo, resposta) {
+      return `<button type="button" class="chip" data-charlie-answer="${esc(resposta)}">${esc(rotulo)}</button>`;
+    }
+
+    function criarGrupoOpcoesCharlieCronograma(opcoes) {
+      return `<div role="group" style="display:flex;flex-wrap:wrap;gap:5px;margin-top:8px;">${opcoes.map(o => criarOpcaoCharlieCronograma(o.rotulo, o.resposta)).join("")}</div>`;
+    }
+
+    function obterPerguntaAvaliacaoCronograma(flow) {
+      const carreira = CARREIRAS_CRONOGRAMA[flow?.carreiraId] || CARREIRAS_CRONOGRAMA.pcsp;
+      const cabecalho = `<strong>Avaliação do cronograma · ${esc(carreira.nome)}</strong><br>`;
+      const cancelar = criarGrupoOpcoesCharlieCronograma([{ rotulo: "Cancelar avaliação", resposta: "cancelar" }]);
+
+      if (flow.step === "familiaridade") {
+        return `${cabecalho}<strong>1/4 — Familiaridade com o QGK</strong><br>Você já conhece este app/site?` +
+          criarGrupoOpcoesCharlieCronograma([
+            { rotulo: "1 · Estou começando agora", resposta: "1 · Estou começando agora" },
+            { rotulo: "2 · Já explorei algumas funções", resposta: "2 · Já explorei algumas funções" },
+            { rotulo: "3 · Uso o QGK com frequência", resposta: "3 · Uso o QGK com frequência" }
+          ]) + cancelar;
+      }
+
+      if (flow.step === "experiencia") {
+        return `${cabecalho}<strong>2/4 — Experiência de estudo</strong><br>Como foi sua trajetória de preparação até aqui?` +
+          criarGrupoOpcoesCharlieCronograma([
+            { rotulo: "1 · Começando ou retomando do zero", resposta: "1 · Começando ou retomando do zero" },
+            { rotulo: "2 · Já estudei, mas minha rotina é irregular", resposta: "2 · Já estudei, mas minha rotina é irregular" },
+            { rotulo: "3 · Estudo com regularidade / já fiz concursos", resposta: "3 · Estudo com regularidade e já tenho experiência" }
+          ]) + cancelar;
+      }
+
+      if (flow.step === "tempo") {
+        const opcoes = flow.esperandoTempoLivre ? [] : [
+          { rotulo: "1h/dia · 5 dias", resposta: "1 hora por dia, 5 dias por semana" },
+          { rotulo: "2h/dia · 5 dias", resposta: "2 horas por dia, 5 dias por semana" },
+          { rotulo: "3h/dia · 6 dias", resposta: "3 horas por dia, 6 dias por semana" },
+          { rotulo: "Informar outro tempo", resposta: "informar outro tempo" }
+        ];
+        return `${cabecalho}<strong>3/4 — Tempo disponível</strong><br>${flow.esperandoTempoLivre ? "Digite sua disponibilidade (ex.: <em>1h30 por dia, 5 dias por semana</em> ou <em>10 horas por semana, 4 dias</em>)." : "Quanto tempo você consegue estudar? Escolha uma opção ou informe horas por dia e dias por semana. Também aceito carga semanal total."}` +
+          (opcoes.length ? criarGrupoOpcoesCharlieCronograma(opcoes) : "") + cancelar;
+      }
+
+      if (flow.step === "materias") {
+        const materias = obterMateriasDoEditalCronograma(flow.carreiraId);
+        const niveis = flow.niveis || {};
+        const lista = materias.map((m, i) => `<li>${esc(m.nome)}${niveis[m.id] ? ` — ${niveis[m.id]}/5 ✓` : " — pendente"}</li>`).join("");
+        return `${cabecalho}<strong>4/4 — Nível nas matérias do edital</strong><br>Classifique cada matéria: <strong>1</strong> = ainda não estudei · <strong>2</strong> = básico · <strong>3</strong> = intermediário · <strong>4</strong> = bom · <strong>5</strong> = forte.<ol style="margin:6px 0 6px 18px;padding:0;">${lista}</ol>Responda em uma linha (ex.: <em>Português 2; Matemática 3; Direito Penal 1</em>), ou envie os níveis na ordem acima separados por vírgulas. <em>“Todas 3”</em> aplica o mesmo nível a todas; use 1 se ainda não conhece uma matéria.` + cancelar;
+      }
+
+      return `${cabecalho}A avaliação está pronta para continuar. Digite <em>personalizar cronograma</em> para recomeçar.`;
+    }
+
+    function interpretarNivelGeralCronograma(texto) {
+      const norm = normalizarTextoCronogramaCharlie(texto);
+      const nums = norm.match(/\b[1-5]\b/g) || [];
+      if (nums.length === 1 && (/\btodas?\b|\btodos\b/.test(norm) || /^\s*[1-5]\s*$/.test(String(texto || "")))) return Number(nums[0]);
+      if (/^(?:nao sei|nao sei nenhuma|nenhuma|nao estudei nenhuma|ainda nao estudei)(?: materia| materias| disciplina| disciplinas)?$/.test(norm)) return 1;
+      return null;
+    }
+
+    function lerNivelDepoisDoAliasCronograma(textoNorm, alias, materiaId) {
+      let pos = 0;
+      while ((pos = textoNorm.indexOf(alias, pos)) >= 0) {
+        const antes = textoNorm.slice(0, pos).trimEnd();
+        const aliasEhPenalGenerico = alias === "penal" && /(?:^|\s)processo$/.test(antes);
+        const depois = textoNorm.slice(pos + alias.length, pos + alias.length + 40);
+        pos += alias.length;
+        if (aliasEhPenalGenerico) continue;
+        const numerico = depois.match(/^\s*(?:nivel\s*)?[:=\-]?\s*([1-5])\b/);
+        if (numerico) return Number(numerico[1]);
+        const verbal = depois.match(/^\s*[:=\-]?\s*(?:nivel\s*)?(fraco|iniciante|basico|intermediario|medio|bom|forte|avancado)\b/);
+        if (verbal) {
+          const nivelPorTexto = { fraco: 1, iniciante: 1, basico: 2, medio: 3, intermediario: 3, bom: 4, forte: 5, avancado: 5 };
+          return nivelPorTexto[verbal[1]];
+        }
+      }
+      return null;
+    }
+
+    function interpretarNiveisCronograma(texto, materias, atuais = {}) {
+      const raw = String(texto || "").trim();
+      const norm = normalizarTextoCronogramaCharlie(raw);
+      const result = { ...(atuais || {}) };
+      const nivelGeral = interpretarNivelGeralCronograma(raw);
+      if (nivelGeral !== null) {
+        materias.forEach(m => { result[m.id] = nivelGeral; });
+        return { niveis: result, aplicados: materias.length };
+      }
+
+      const listaNumerica = raw.match(/^\s*[1-5](?:\s*[,;|/]\s*[1-5])+\s*$/);
+      if (listaNumerica) {
+        const valores = raw.split(/[,;|/]/).map(v => Number(v.trim()));
+        if (valores.length === materias.length) {
+          materias.forEach((m, i) => { result[m.id] = valores[i]; });
+          return { niveis: result, aplicados: materias.length };
+        }
+      }
+
+      let aplicados = 0;
+      materias.forEach(m => {
+        const aliases = [...new Set([m.nome, ...(m.aliases || [])].map(normalizarTextoCronogramaCharlie).filter(Boolean))]
+          .sort((a, b) => b.length - a.length);
+        let nivel = null;
+        for (const alias of aliases) {
+          nivel = lerNivelDepoisDoAliasCronograma(norm, alias, m.id);
+          if (nivel !== null) break;
+        }
+        if (nivel !== null) {
+          result[m.id] = nivel;
+          aplicados++;
+        }
+      });
+      return { niveis: result, aplicados };
+    }
+
+    function interpretarFamiliaridadeCronograma(texto) {
+      const norm = normalizarTextoCronogramaCharlie(texto);
+      if (/\b1\b|nunca usei|nao conheco|comecando agora|sou novo|primeira vez/.test(norm)) return 1;
+      if (/\b3\b|uso com frequencia|uso frequentemente|conheco bem|ja domino|uso bastante|uso sempre/.test(norm)) return 3;
+      if (/\b2\b|ja explorei|ja usei|ja conheco|conheco um pouco|algumas funcoes/.test(norm)) return 2;
+      return null;
+    }
+
+    function interpretarExperienciaCronograma(texto) {
+      const norm = normalizarTextoCronogramaCharlie(texto);
+      if (/\b1\b|comecando|retomando|iniciante|nunca estudei|sem rotina/.test(norm)) return 1;
+      if (/\b3\b|regularidade|regular|ja fiz concurso|ja fiz prova|experiencia|estudo ha|estudo regularmente/.test(norm)) return 3;
+      if (/\b2\b|rotina irregular|ja estudei|estudei antes/.test(norm)) return 2;
+      return null;
+    }
+
+    function interpretarDisponibilidadeCronograma(texto) {
+      const raw = String(texto || "").trim();
+      const norm = normalizarTextoCronogramaCharlie(raw);
+      if (/informar outro tempo|tempo personalizado|outro tempo/.test(norm)) return { personalizado: true };
+
+      let dias = 5;
+      if (/segunda(?: feira)?\s+(?:a|ate)\s+sexta/.test(norm)) dias = 5;
+      else if (/segunda(?: feira)?\s+(?:a|ate)\s+sabado/.test(norm)) dias = 6;
+      else if (/segunda(?: feira)?\s+(?:a|ate)\s+domingo/.test(norm) || /todo dia|todos os dias|diariamente/.test(norm)) dias = 7;
+      else {
+        const diasMatch = norm.match(/\b([1-7])\s*dias?\b/);
+        const diasTexto = norm.match(/\b(um|uma|dois|duas|tres|quatro|cinco|seis|sete)\s*dias?\b/);
+        const diasNomes = ["segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo"]
+          .filter(d => new RegExp(`\\b${d}\\b`).test(norm));
+        const numeroPorExtenso = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7 };
+        if (diasMatch) dias = Number(diasMatch[1]);
+        else if (diasTexto) dias = numeroPorExtenso[diasTexto[1]];
+        else if (diasNomes.length) dias = diasNomes.length;
+      }
+
+      const numeroPorExtenso = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8 };
+      const horaMatch = raw.match(/(\d+(?:[.,]\d+)?)\s*(?:h(?![a-z])|horas?\b|hrs?\b)/i);
+      const horaPorExtenso = horaMatch ? null : raw.match(/\b(um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito)\s*(?:horas?\b|h\b)/i);
+      let totalMinutos = 0;
+      if (horaMatch || horaPorExtenso) {
+        const matchHora = horaMatch || horaPorExtenso;
+        const quantidadeHoras = horaMatch ? Number(horaMatch[1].replace(",", ".")) : numeroPorExtenso[String(horaPorExtenso[1]).toLowerCase()];
+        totalMinutos = Math.round(quantidadeHoras * 60);
+        const cauda = raw.slice(matchHora.index + matchHora[0].length);
+        const minutosCompactos = cauda.match(/^(\d{1,2})(?=\D|$)/);
+        const minutosExplicitos = cauda.match(/(?:^|\s)(\d{1,2})\s*(?:min(?:uto)?s?\b|m\b)/i);
+        const extra = minutosCompactos ? Number(minutosCompactos[1]) : (minutosExplicitos ? Number(minutosExplicitos[1]) : (/\bmeia\b/i.test(cauda) ? 30 : 0));
+        if (extra > 0 && extra < 60) totalMinutos += extra;
+      } else {
+        const minutosMatch = raw.match(/(\d+(?:[.,]\d+)?)\s*(?:minutos?\b|mins?\b)/i);
+        if (minutosMatch) totalMinutos = Math.round(Number(minutosMatch[1].replace(",", ".")));
+        else if (/\bmeia hora\b/i.test(raw)) totalMinutos = 30;
+        else if (/^\s*\d+(?:[.,]\d+)?\s*$/.test(raw)) totalMinutos = Math.round(Number(raw.replace(",", ".")) * 60);
+      }
+      if (!totalMinutos) return null;
+
+      const tempoPorSemana = /por semana|semana(?:l|is)?|\/semana|horas semana/.test(norm) && !/por dia|ao dia|diari[oa]s?|\/dia/.test(norm);
+      if (tempoPorSemana) totalMinutos = Math.round(totalMinutos / dias);
+      totalMinutos = Math.max(15, Math.min(720, totalMinutos));
+      return { minutosPorDia: totalMinutos, diasPorSemana: dias, minutosSemana: totalMinutos * dias };
+    }
+
+    function iniciarAvaliacaoCronograma() {
+      const carreiraId = estado.carreiraAtiva in CARREIRAS_CRONOGRAMA ? estado.carreiraAtiva : "pcsp";
+      estado.cronogramaAvaliacao = { carreiraId, step: "familiaridade", respostas: {}, niveis: {} };
+      salvarEstadoLocal();
+      return `Vamos montar um plano que caiba na sua rotina e priorize o edital selecionado na aba Cronograma 2.0. A trilha ativa é <strong>${esc(CARREIRAS_CRONOGRAMA[carreiraId].nome)}</strong>; vou perguntar sobre o QGK, sua experiência, tempo e nível nas matérias.` +
+        `<br><br>${obterPerguntaAvaliacaoCronograma(estado.cronogramaAvaliacao)}`;
+    }
+
+    function resumirCronogramaGerado(carreiraId, perfil, plano) {
+      const carreira = CARREIRAS_CRONOGRAMA[carreiraId];
+      const materias = obterMateriasDoEditalCronograma(carreiraId);
+      const niveis = perfil.niveis || {};
+      const fracas = materias.slice().sort((a, b) => (Number(niveis[a.id]) || 3) - (Number(niveis[b.id]) || 3)).slice(0, 2);
+      const experiencia = ["começando/retomando", "estudo anterior com rotina irregular", "estudo regular/experiente"][Math.max(0, Math.min(2, Number(perfil.experiencia) - 1))];
+      const familiaridade = ["começando a conhecer o QGK", "já conhece algumas funções do QGK", "usa o QGK com frequência"][Math.max(0, Math.min(2, Number(perfil.familiaridade) - 1))];
+      const totalHoras = String(plano.horasPorSemana).replace(".", ",");
+      return `<strong>Cronograma personalizado gerado para ${esc(carreira.nome)}.</strong><ul>
+        <li><strong>Disponibilidade:</strong> ${formatarMinutosCronograma(plano.minutosPorDia)}/dia · ${plano.diasPorSemana} dias/semana · cerca de ${esc(totalHoras)}h semanais.</li>
+        <li><strong>Perfil considerado:</strong> ${esc(familiaridade)}; ${esc(experiencia)}.</li>
+        <li><strong>Reforço inicial:</strong> ${fracas.map(m => `${esc(m.nome)} (${Number(niveis[m.id]) || 3}/5)`).join(" e ")}.</li>
+        <li>Os blocos de estudo, questões e revisões foram dimensionados para o tempo informado; os tópicos vêm da trilha selecionada.</li>
+      </ul>Abra a aba <em>Cronograma 2.0</em>: a grade atual já mostra o novo plano e continua salvando as marcações localmente. Suas tarefas manuais e as outras trilhas foram preservadas. Para refazer, peça <em>“personalizar cronograma”</em>; para voltar à trilha original, peça <em>“restaurar cronograma original”</em>.`;
+    }
+
+    function responderAvaliacaoCronograma(texto) {
+      const norm = normalizarTextoCronogramaCharlie(texto);
+      let flow = estado.cronogramaAvaliacao;
+      if (/\bcancelar\b|\bparar avaliacao\b|\bparar entrevista\b/.test(norm)) {
+        estado.cronogramaAvaliacao = null;
+        salvarEstadoLocal();
+        return `Avaliação cancelada. Seu cronograma atual não foi alterado. Quando quiser, peça <em>“personalizar cronograma”</em> para começar de novo.`;
+      }
+      if (/\breiniciar\b|\brecomecar\b|\bcomecar de novo\b/.test(norm)) return iniciarAvaliacaoCronograma();
+      if (!flow || !CARREIRAS_CRONOGRAMA[flow.carreiraId]) return iniciarAvaliacaoCronograma();
+      if (estado.carreiraAtiva !== flow.carreiraId) {
+        const novoAlvo = estado.carreiraAtiva in CARREIRAS_CRONOGRAMA ? estado.carreiraAtiva : "pcsp";
+        estado.cronogramaAvaliacao = { carreiraId: novoAlvo, step: "familiaridade", respostas: {}, niveis: {} };
+        salvarEstadoLocal();
+        return `Notei que você mudou a trilha selecionada. Reiniciei a avaliação para o novo alvo: <strong>${esc(CARREIRAS_CRONOGRAMA[novoAlvo].nome)}</strong>.<br><br>${obterPerguntaAvaliacaoCronograma(estado.cronogramaAvaliacao)}`;
+      }
+      flow.respostas = flow.respostas || {};
+      flow.niveis = flow.niveis || {};
+
+      if (flow.step === "familiaridade") {
+        const valor = interpretarFamiliaridadeCronograma(texto);
+        if (!valor) return `Escolha 1, 2 ou 3, ou descreva sua familiaridade com o site.<br><br>${obterPerguntaAvaliacaoCronograma(flow)}`;
+        flow.respostas.familiaridade = valor;
+        flow.step = "experiencia";
+        salvarEstadoLocal();
+        return obterPerguntaAvaliacaoCronograma(flow);
+      }
+
+      if (flow.step === "experiencia") {
+        const valor = interpretarExperienciaCronograma(texto);
+        if (!valor) return `Escolha 1, 2 ou 3, ou conte se está começando, retomando ou estudando regularmente.<br><br>${obterPerguntaAvaliacaoCronograma(flow)}`;
+        flow.respostas.experiencia = valor;
+        flow.step = "tempo";
+        flow.esperandoTempoLivre = false;
+        salvarEstadoLocal();
+        return obterPerguntaAvaliacaoCronograma(flow);
+      }
+
+      if (flow.step === "tempo") {
+        const disponibilidade = interpretarDisponibilidadeCronograma(texto);
+        if (disponibilidade?.personalizado) {
+          flow.esperandoTempoLivre = true;
+          salvarEstadoLocal();
+          return `Sem problema — informe o tempo em horas/minutos e quantos dias por semana. Exemplo: <em>1h30 por dia, 5 dias por semana</em> ou <em>10 horas por semana, 4 dias</em>.<br><br>${obterPerguntaAvaliacaoCronograma(flow)}`;
+        }
+        if (!disponibilidade) return `Não consegui identificar o tempo. Informe, por exemplo, <em>2h por dia, 5 dias por semana</em> ou <em>8 horas semanais, 4 dias</em>.<br><br>${obterPerguntaAvaliacaoCronograma(flow)}`;
+        flow.respostas.minutosPorDia = disponibilidade.minutosPorDia;
+        flow.respostas.diasPorSemana = disponibilidade.diasPorSemana;
+        flow.step = "materias";
+        flow.esperandoTempoLivre = false;
+        salvarEstadoLocal();
+        return obterPerguntaAvaliacaoCronograma(flow);
+      }
+
+      if (flow.step === "materias") {
+        const materias = obterMateriasDoEditalCronograma(flow.carreiraId);
+        const resultado = interpretarNiveisCronograma(texto, materias, flow.niveis);
+        flow.niveis = resultado.niveis;
+        const faltantes = materias.filter(m => !Number.isInteger(Number(flow.niveis[m.id])) || Number(flow.niveis[m.id]) < 1 || Number(flow.niveis[m.id]) > 5);
+        if (faltantes.length) {
+          salvarEstadoLocal();
+          const atualizados = materias.filter(m => Number.isInteger(Number(flow.niveis[m.id])) && Number(flow.niveis[m.id]) >= 1 && Number(flow.niveis[m.id]) <= 5);
+          const status = atualizados.length ? `Registrei ${atualizados.map(m => `${esc(m.nome)} ${Number(flow.niveis[m.id])}/5`).join("; ")}. ` : "";
+          const faltam = faltantes.map(m => esc(m.nome)).join("; ");
+          return `${status}Ainda faltam níveis para: <strong>${faltam}</strong>. Responda com os nomes e notas, uma lista numérica completa na ordem exibida, ou <em>todas 3</em>.<br><br>${obterPerguntaAvaliacaoCronograma(flow)}`;
+        }
+
+        const perfil = {
+          familiaridade: Number(flow.respostas.familiaridade) || 1,
+          experiencia: Number(flow.respostas.experiencia) || 1,
+          minutosPorDia: Number(flow.respostas.minutosPorDia) || 120,
+          diasPorSemana: Number(flow.respostas.diasPorSemana) || 5,
+          niveis: { ...flow.niveis },
+          atualizadoEm: new Date().toISOString()
+        };
+        try {
+          const plano = gerarCronogramaPersonalizado(flow.carreiraId, perfil);
+          estado.cronogramaPerfil[flow.carreiraId] = perfil;
+          estado.cronogramaPlanos[flow.carreiraId] = plano;
+          estado.cronogramaAvaliacao = null;
+          salvarEstadoLocal();
+          renderizarCronograma();
+          return resumirCronogramaGerado(flow.carreiraId, perfil, plano);
+        } catch (err) {
+          console.error("[QGK] Falha ao gerar cronograma personalizado:", err);
+          estado.cronogramaAvaliacao = null;
+          salvarEstadoLocal();
+          return `Não consegui gerar o cronograma agora. Seu plano anterior foi mantido; tente novamente ou mantenha a trilha atual. Detalhe: ${esc(err && err.message ? err.message : String(err))}`;
+        }
+      }
+
+      estado.cronogramaAvaliacao = null;
+      salvarEstadoLocal();
+      return iniciarAvaliacaoCronograma();
+    }
+
+    function restaurarCronogramaOriginalCharlie() {
+      const carreiraId = estado.carreiraAtiva in CARREIRAS_CRONOGRAMA ? estado.carreiraAtiva : "pcsp";
+      const plano = estado.cronogramaPlanos && estado.cronogramaPlanos[carreiraId];
+      if (!plano) return `A trilha <strong>${esc(CARREIRAS_CRONOGRAMA[carreiraId].nome)}</strong> já está usando o cronograma original. Suas tarefas personalizadas permanecem disponíveis.`;
+      delete estado.cronogramaPlanos[carreiraId];
+      delete estado.cronogramaPerfil[carreiraId];
+      estado.cronogramaAvaliacao = null;
+      salvarEstadoLocal();
+      renderizarCronograma();
+      return `A trilha <strong>${esc(CARREIRAS_CRONOGRAMA[carreiraId].nome)}</strong> voltou ao cronograma original. As tarefas manuais e o progresso salvo continuam preservados.`;
+    }
+
     function obterTelemetriaReal() {
       const taxa = estado.totalRespondidas ? Math.round((estado.totalAcertos / estado.totalRespondidas) * 100) : 0;
       const avaliadas = obterDadosGrafico();
@@ -4176,6 +4756,11 @@
 
     function responderCharlie(pergunta) {
       const p = pergunta.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      const pediuPersonalizacao = /personaliz|adaptar|ajustar|montar|gerar|criar|avaliar/.test(p) && /cronograma|plano|rotina|estudo/.test(p);
+      const pediuRestauracao = p.includes("restaurar") && p.includes("cronograma") && p.includes("original");
+      if (pediuRestauracao) return restaurarCronogramaOriginalCharlie();
+      if (pediuPersonalizacao) return iniciarAvaliacaoCronograma();
+      if (estado.cronogramaAvaliacao) return responderAvaliacaoCronograma(pergunta);
       const t = obterTelemetriaReal();
 
       if (/\b(oi|ola|salve|bom dia|boa tarde|boa noite|fala|e ai)\b/.test(p)) {
@@ -4226,7 +4811,11 @@
       }
 
       if (p.includes("cronograma") || p.includes("carreira") || p.includes("semana")) {
-        return `Sua trilha ativa é <strong>${esc(t.carreiraNome)}</strong>: <strong>${t.crono.done} de ${t.crono.total}</strong> metas concluídas (<strong>${t.crono.pct}%</strong>). Você pode alternar de carreira ou adicionar tarefas personalizadas na aba <em>Cronograma 2.0</em>.`;
+        const planoAtivo = estado.cronogramaPlanos && estado.cronogramaPlanos[estado.carreiraAtiva];
+        const personalizado = planoAtivo
+          ? ` Seu plano Charlie usa ${planoAtivo.diasPorSemana || 5} dias/semana, com blocos dimensionados ao tempo que você informou.`
+          : ` Peça <em>“personalizar cronograma”</em> para Charlie avaliar sua rotina e montar um plano para o edital selecionado.`;
+        return `Sua trilha ativa é <strong>${esc(t.carreiraNome)}</strong>: <strong>${t.crono.done} de ${t.crono.total}</strong> metas concluídas (<strong>${t.crono.pct}%</strong>). Você pode alternar de carreira ou adicionar tarefas personalizadas na aba <em>Cronograma 2.0</em>.${personalizado}`;
       }
 
       if (p.includes("redacao") || p.includes("discursiva") || p.includes("texto") || p.includes("alerta") || p.includes("avaliar")) {
@@ -4274,6 +4863,11 @@
       const txt = (textoManual !== undefined ? textoManual : inp.value).trim();
       if (!txt) return;
       const msgs = $("charlieMsgs");
+      msgs.querySelectorAll("[data-charlie-answer]").forEach(btn => {
+        btn.disabled = true;
+        btn.style.opacity = "0.55";
+        btn.style.cursor = "default";
+      });
       const uEl = document.createElement("div");
       uEl.className = "msg msg-user";
       uEl.textContent = txt;
@@ -4288,10 +4882,14 @@
 
     function resetarChatCharlie() {
       const t = obterTelemetriaReal();
+      const flow = estado.cronogramaAvaliacao && CARREIRAS_CRONOGRAMA[estado.cronogramaAvaliacao.carreiraId]
+        ? `<div class="msg msg-bot">A avaliação do cronograma ficou salva e pode continuar de onde parou.<br>${obterPerguntaAvaliacaoCronograma(estado.cronogramaAvaliacao)}</div>`
+        : "";
       $("charlieMsgs").innerHTML = `
         <div class="msg msg-bot">
           <strong>Charlie na escuta.</strong> Telemetria carregada: <strong>${t.xp} XP</strong> · <strong>${t.taxa}%</strong> de acerto · <strong>${t.dueFlash}</strong> flashcard(s) pendente(s) hoje.<br>Como posso apoiar seu treino?
         </div>
+        ${flow}
       `;
     }
 
@@ -5019,6 +5617,10 @@
       $("charlieChips").addEventListener("click", (e) => {
         const chip = e.target.closest("[data-q]");
         if (chip) enviarMensagemCharlie(chip.dataset.q);
+      });
+      $("charlieMsgs").addEventListener("click", (e) => {
+        const option = e.target.closest("[data-charlie-answer]");
+        if (option) enviarMensagemCharlie(option.dataset.charlieAnswer);
       });
 
       // Atalhos globais de teclado (Flashcards & Questões)
@@ -8862,7 +9464,10 @@
             ...criarEstadoPadrao(),
             ...data.estado,
             diario: { ...criarDiarioPadrao(), ...(data.estado.diario || {}) },
-            simuladosProgresso: (data.estado.simuladosProgresso && typeof data.estado.simuladosProgresso === "object") ? data.estado.simuladosProgresso : {}
+            simuladosProgresso: (data.estado.simuladosProgresso && typeof data.estado.simuladosProgresso === "object") ? data.estado.simuladosProgresso : {},
+            cronogramaPerfil: (data.estado.cronogramaPerfil && typeof data.estado.cronogramaPerfil === "object" && !Array.isArray(data.estado.cronogramaPerfil)) ? data.estado.cronogramaPerfil : {},
+            cronogramaPlanos: (data.estado.cronogramaPlanos && typeof data.estado.cronogramaPlanos === "object" && !Array.isArray(data.estado.cronogramaPlanos)) ? data.estado.cronogramaPlanos : {},
+            cronogramaAvaliacao: (data.estado.cronogramaAvaliacao && typeof data.estado.cronogramaAvaliacao === "object" && !Array.isArray(data.estado.cronogramaAvaliacao)) ? data.estado.cronogramaAvaliacao : null
           };
           brevesNotificadosSessao.clear();
           estado.brevesDesbloqueados.forEach(id => brevesNotificadosSessao.add(id));

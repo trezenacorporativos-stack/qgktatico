@@ -1,4 +1,4 @@
-const CACHE_NAME = "qgk-tatico-v4.6.0";
+const CACHE_NAME = "qgk-tatico-v4.6.0-cronograma-charlie";
 const SHELL_URLS = [
   "./index.html",
   "./styles.css?v=4.6.0",
