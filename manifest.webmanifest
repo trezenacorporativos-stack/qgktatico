@@ -1,0 +1,64 @@
+{
+  "id": "./",
+  "name": "QGK Tático — Preparação Policial",
+  "short_name": "QGK Tático",
+  "description": "Plataforma offline-first de preparação policial: 17.000 questões, 600 flashcards SM-2, 165 simulados, 17 apostilas aprofundadas (PM-SP & GCM Campinas), sincronização em nuvem via GitHub Gist secreto, Missão Diária, Sprint de Memorização, Estúdio de Redação & Discursivas, 65 videoaulas e 120 brevês.",
+  "lang": "pt-BR",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "any",
+  "background_color": "#090B10",
+  "theme_color": "#0D1017",
+  "categories": [
+    "education",
+    "productivity"
+  ],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Missão Diária",
+      "short_name": "Missão",
+      "url": "./index.html#missao-dia"
+    },
+    {
+      "name": "Sprint Diário",
+      "short_name": "Sprint",
+      "url": "./index.html#sprint"
+    },
+    {
+      "name": "Estúdio de Redação",
+      "short_name": "Redação",
+      "url": "./index.html#redacao"
+    },
+    {
+      "name": "Banco de Questões",
+      "short_name": "Questões",
+      "url": "./index.html#questoes"
+    }
+  ]
+}
